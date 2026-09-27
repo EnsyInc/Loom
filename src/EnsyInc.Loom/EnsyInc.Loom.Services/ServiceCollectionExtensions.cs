@@ -18,5 +18,6 @@ public static class ServiceCollectionExtensions
             .AddScoped<ITplWorkItemFieldOptionsService, TplWorkItemFieldOptionsService>()
             .AddScoped<IProjectWorkItemTypesService, ProjectWorkItemTypesService>()
             .AddScoped<IUsersService, UsersService>()
-            .AddScoped<IWorkItemsService, WorkItemsService>();
+            .AddScoped<IWorkItemsService, WorkItemsService>()
+            .AddScoped<IWorkItemFieldsService, WorkItemFieldsService>();
 }
