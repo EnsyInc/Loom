@@ -25,6 +25,10 @@ public sealed class LoomDbContext : DbContext
 
     public DbSet<UserEntity> Users { get; init; }
 
+    public DbSet<WorkItemEntity> WorkItems { get; init; }
+
+    public DbSet<WorkItemFieldEntity> WorkItemFields { get; init; }
+
     public LoomDbContext(DbContextOptions<LoomDbContext> options) : base(options)
     {
         ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
@@ -43,5 +47,7 @@ public sealed class LoomDbContext : DbContext
         modelBuilder.Entity<ProjectWorkItemTypeEntity>().Configure();
         modelBuilder.Entity<WorkItemTypeStatusEntity>().Configure();
         modelBuilder.Entity<UserEntity>().Configure();
+        modelBuilder.Entity<WorkItemEntity>().Configure();
+        modelBuilder.Entity<WorkItemFieldEntity>().Configure();
     }
 }
