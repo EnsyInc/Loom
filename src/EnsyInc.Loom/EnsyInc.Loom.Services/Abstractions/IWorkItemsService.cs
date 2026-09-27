@@ -22,7 +22,7 @@ public interface IWorkItemsService
     /// <see cref="WorkItem.Points"/> and <see cref="WorkItem.AssignedToId"/>. Status and parent
     /// changes go through <see cref="TransitionStatus"/> and <see cref="SetParent"/>.
     /// </summary>
-    Task<Result<WorkItem>> UpdateWorkItem(WorkItem item, CancellationToken ct);
+    Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, CancellationToken ct);
 
     Task<Result<WorkItem>> TransitionStatus(Guid id, Guid newStatusId, CancellationToken ct);
 

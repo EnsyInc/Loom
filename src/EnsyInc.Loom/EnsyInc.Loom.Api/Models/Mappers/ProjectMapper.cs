@@ -13,6 +13,7 @@ internal static class ProjectMapper
             => new(
                 Id: coreModel.Id,
                 Name: coreModel.Name,
+                Key: coreModel.Key,
                 CreatedAt: coreModel.CreatedAt,
                 UpdatedAt: coreModel.UpdatedAt);
     }
@@ -23,16 +24,8 @@ internal static class ProjectMapper
             => new()
             {
                 Name = publicModel.Name,
-            };
-    }
-
-    extension(UpdateProjectRequest publicModel)
-    {
-        public Project ToCoreModel(Guid id)
-            => new()
-            {
-                Id = id,
-                Name = publicModel.Name,
+                Key = publicModel.Key.ToUpperInvariant(),
+                NextItemNumber = 1,
             };
     }
 }

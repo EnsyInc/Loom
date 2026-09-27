@@ -11,7 +11,7 @@ public interface IProjectsService
 
     public Task<Result<Project>> CreateProject(Project project, CancellationToken ct);
 
-    public Task<Result<Project>> UpdateProject(Project project, CancellationToken ct);
+    public Task<Result<Project>> UpdateProject(Guid id, string name, CancellationToken ct);
 
     public Task<Result> SoftDeleteProject(Guid id, CancellationToken ct);
 }

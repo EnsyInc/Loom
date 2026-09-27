@@ -180,8 +180,11 @@ internal sealed class WorkItemsService(
                 return Result.Ok();
             }
 
+            // Insert, not InsertAtomic: the latter opens its own transaction, which can't nest
+            // inside the one RunInTransaction already has open on this connection. Atomicity here
+            // instead comes from the outer transaction rolling back the whole operation on error.
             var fieldEntities = values.Select(v => (v with { WorkItemId = insertedEntity.Id }).ToEntityModel());
-            var fieldsInsertResult = await fieldValueRepo.InsertAtomic(fieldEntities, ct);
+            var fieldsInsertResult = await fieldValueRepo.Insert(fieldEntities, ct);
 
             return fieldsInsertResult.HasError
                 ? Result.FromError(new UnexpectedError())
@@ -193,29 +196,29 @@ internal sealed class WorkItemsService(
             : Result.Ok(insertedEntity!.ToCoreModel());
     }
 
-    public async Task<Result<WorkItem>> UpdateWorkItem(WorkItem item, CancellationToken ct)
+    public async Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, CancellationToken ct)
     {
-        var existing = await GetWorkItem(item.Id, ct);
+        var existing = await GetWorkItem(id, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItem>(existing.Error);
         }
 
-        if (item.AssignedToId is not null)
+        if (assignedToId is not null)
         {
-            var assigneeCheck = await CheckUserExists(item.AssignedToId.Value, ct);
+            var assigneeCheck = await CheckUserExists(assignedToId.Value, ct);
             if (assigneeCheck.HasError)
             {
                 return Result.FromError<WorkItem>(assigneeCheck.Error);
             }
         }
 
-        var updateResult = await workItemRepo.Update(item.Id, updates =>
+        var updateResult = await workItemRepo.Update(id, updates =>
         {
-            updates.AddUpdate(w => w.Title, _ => item.Title);
-            updates.AddUpdate(w => w.Description, _ => item.Description);
-            updates.AddUpdate(w => w.Points, _ => item.Points);
-            updates.AddUpdate(w => w.AssignedToId, _ => item.AssignedToId);
+            updates.AddUpdate(w => w.Title, _ => title);
+            updates.AddUpdate(w => w.Description, _ => description);
+            updates.AddUpdate(w => w.Points, _ => points);
+            updates.AddUpdate(w => w.AssignedToId, _ => assignedToId);
         }, ct);
 
         if (updateResult.HasError)
@@ -229,10 +232,10 @@ internal sealed class WorkItemsService(
 
         return Result.Ok(existing.Data with
         {
-            Title = item.Title,
-            Description = item.Description,
-            Points = item.Points,
-            AssignedToId = item.AssignedToId,
+            Title = title,
+            Description = description,
+            Points = points,
+            AssignedToId = assignedToId,
             UpdatedAt = DateTime.UtcNow,
         });
     }

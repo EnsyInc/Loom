@@ -11,6 +11,7 @@ public static class ErrorCodes
     #region Projects
 
     public const string ProjectNotFoundError = "[ProjectNotFoundError]";
+    public const string ProjectKeyAlreadyExistsError = "[ProjectKeyAlreadyExistsError]";
 
     #endregion
 

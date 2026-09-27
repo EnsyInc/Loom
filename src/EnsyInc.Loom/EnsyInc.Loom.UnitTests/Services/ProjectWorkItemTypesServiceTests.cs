@@ -33,7 +33,7 @@ public sealed class ProjectWorkItemTypesServiceTests
         var projectId = Guid.NewGuid();
         var typeId = Guid.NewGuid();
         _projectRepoMock.Setup(r => r.GetById(projectId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new ProjectEntity { Id = projectId, Name = "Roadmap" }));
+            .ReturnsAsync(Result.Ok(new ProjectEntity { Id = projectId, Name = "Roadmap", Key = "RM", NextItemNumber = 1 }));
         _typeRepoMock.Setup(r => r.GetById(typeId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(new TplWorkItemEntity { Id = typeId, Name = "Bug" }));
         _projectTypeRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<ProjectWorkItemTypeEntity, bool>>>(), It.IsAny<CancellationToken>()))

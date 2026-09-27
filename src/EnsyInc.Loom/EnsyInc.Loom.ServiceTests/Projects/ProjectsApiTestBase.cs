@@ -26,7 +26,8 @@ public abstract class ProjectsApiTestBase(ApiFixture fixture) : IAsyncDisposable
 
     protected async Task<GetProjectResponse> CreateProject(string name, CancellationToken ct)
     {
-        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(name), ct);
+        var key = Guid.NewGuid().ToString("N")[..5].ToUpperInvariant();
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(name, key), ct);
         response.EnsureSuccessStatusCode();
         var body = (await response.Content.ReadFromJsonAsync<GetProjectResponse>(ApiFixture.JsonOptions, ct))!;
         CreatedProjectIds.Add(body.Id);

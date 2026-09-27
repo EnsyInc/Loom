@@ -15,13 +15,15 @@ public sealed class CreateProjectTests(ApiFixture fixture) : ProjectsApiTestBase
     {
         var ct = TestContext.Current.CancellationToken;
         var name = $"Test-Project-{Guid.NewGuid()}";
+        var key = NewKey();
 
-        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(name), ct);
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(name, key), ct);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = await response.Content.ReadFromJsonAsync<GetProjectResponse>(ApiFixture.JsonOptions, ct);
         Assert.NotNull(created);
         Assert.Equal(name, created!.Name);
+        Assert.Equal(key, created.Key);
         Assert.NotEqual(Guid.Empty, created.Id);
         CreatedProjectIds.Add(created.Id);
 
@@ -36,7 +38,7 @@ public sealed class CreateProjectTests(ApiFixture fixture) : ProjectsApiTestBase
     public async Task CreateProject_EmptyName_ReturnsBadRequestWithValidationError()
     {
         var ct = TestContext.Current.CancellationToken;
-        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(string.Empty), ct);
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(string.Empty, NewKey()), ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
@@ -48,11 +50,73 @@ public sealed class CreateProjectTests(ApiFixture fixture) : ProjectsApiTestBase
     public async Task CreateProject_NameLongerThanMaximum_ReturnsBadRequestWithValidationError()
     {
         var ct = TestContext.Current.CancellationToken;
-        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(new string('a', 257)), ct);
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest(new string('a', 257), NewKey()), ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
         Assert.Equal("ValidationError", error!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CreateProject_EmptyKey_ReturnsBadRequestWithValidationError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", string.Empty), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("ValidationError", error!.ErrorCode);
+        Assert.Contains("Key", error.Parameters.Keys);
+    }
+
+    [Fact]
+    public async Task CreateProject_KeyLongerThanMaximum_ReturnsBadRequestWithValidationError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", "ABCDEF"), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("ValidationError", error!.ErrorCode);
+        Assert.Contains("Key", error.Parameters.Keys);
+    }
+
+    [Fact]
+    public async Task CreateProject_KeyWithLowercase_IsNormalizedToUppercase()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", "abcde"), ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<GetProjectResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("ABCDE", created!.Key);
+        CreatedProjectIds.Add(created.Id);
+    }
+
+    [Fact]
+    public async Task CreateProject_KeyWithInvalidCharacters_ReturnsBadRequestWithValidationError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", "AB-CD"), ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("ValidationError", error!.ErrorCode);
+        Assert.Contains("Key", error.Parameters.Keys);
+    }
+
+    [Fact]
+    public async Task CreateProject_KeyAlreadyExists_ReturnsConflict()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var existing = await CreateProject($"Test-Project-{Guid.NewGuid()}", ct);
+
+        var response = await Fixture.Client.PostAsJsonAsync("/projects", new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", existing.Key), ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("ProjectKeyAlreadyExists", error!.ErrorCode);
+        Assert.Equal(existing.Id.ToString(), error.Parameters["ExistingProjectId"]);
     }
 
     [Fact]
@@ -61,4 +125,6 @@ public sealed class CreateProjectTests(ApiFixture fixture) : ProjectsApiTestBase
         var ct = TestContext.Current.CancellationToken;
         await AuthAssertions.AssertRequiresAuthentication(Fixture, HttpMethod.Post, "/projects", ct);
     }
+
+    private static string NewKey() => Guid.NewGuid().ToString("N")[..5].ToUpperInvariant();
 }
