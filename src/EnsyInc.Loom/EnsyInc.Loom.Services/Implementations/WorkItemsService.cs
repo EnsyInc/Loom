@@ -26,11 +26,22 @@ internal sealed class WorkItemsService(
     ISprintRepo sprintRepo,
     IUnitOfWork unitOfWork,
     WorkItemHistoryWriter historyWriter,
-    SprintMembershipWriter membershipWriter) : IWorkItemsService
+    SprintMembershipWriter membershipWriter,
+    ProjectAccess projectAccess) : IWorkItemsService
 {
-    public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, Guid? sprintId, bool? backlog, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Caller caller, Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, Guid? sprintId, bool? backlog, CancellationToken ct)
     {
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItem>>(visibility.Error);
+        }
+
+        var unrestricted = visibility.Data.IsUnrestricted;
+        var visibleIds = visibility.Data.ProjectIds;
+
         var items = await workItemRepo.GetManyByExpression(w =>
+            (unrestricted || visibleIds.Contains(w.ProjectId)) &&
             (projectId == null || w.ProjectId == projectId) &&
             (statusId == null || w.StatusId == statusId) &&
             (assignedToId == null || w.AssignedToId == assignedToId) &&
@@ -61,23 +72,10 @@ internal sealed class WorkItemsService(
         return Result.Ok(ordered);
     }
 
-    public async Task<Result<WorkItem>> GetWorkItem(Guid id, CancellationToken ct)
-    {
-        var result = await workItemRepo.GetById(id, ct);
+    public Task<Result<WorkItem>> GetWorkItem(Caller caller, Guid id, CancellationToken ct)
+        => GetWorkItemRequiring(caller, id, ProjectRole.Viewer, ct);
 
-        if (result.HasError)
-        {
-            return result.Error switch
-            {
-                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                _ => Result.FromError<WorkItem>(new UnexpectedError()),
-            };
-        }
-
-        return Result.Ok(result.Data.ToCoreModel());
-    }
-
-    public async Task<Result<WorkItem>> CreateWorkItem(WorkItem item, IEnumerable<WorkItemField> fieldValues, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItem>> CreateWorkItem(Caller caller, WorkItem item, IEnumerable<WorkItemField> fieldValues, CancellationToken ct)
     {
         var values = fieldValues.ToList();
 
@@ -89,6 +87,12 @@ internal sealed class WorkItemsService(
                 EntityNotFoundError<ProjectEntity> => Result.FromError<WorkItem>(new ProjectNotFoundError()),
                 _ => Result.FromError<WorkItem>(new UnexpectedError()),
             };
+        }
+
+        var access = await projectAccess.RequireContribute(caller, item.ProjectId, ct);
+        if (access.HasError)
+        {
+            return Result.FromError<WorkItem>(access.Error);
         }
 
         var optedIn = await projectTypeRepo.GetManyByExpression(l => l.ProjectId == item.ProjectId && l.TypeId == item.TypeId, ct);
@@ -129,19 +133,10 @@ internal sealed class WorkItemsService(
         WorkItemEntity? parent = null;
         if (item.ParentId is not null)
         {
-            var parentResult = await workItemRepo.GetById(item.ParentId.Value, ct);
+            var parentResult = await GetParent(caller, item.ProjectId, item.ParentId.Value, ct);
             if (parentResult.HasError)
             {
-                return parentResult.Error switch
-                {
-                    EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                    _ => Result.FromError<WorkItem>(new UnexpectedError()),
-                };
-            }
-
-            if (parentResult.Data.ProjectId != item.ProjectId)
-            {
-                return Result.FromError<WorkItem>(new ParentMustBeInSameProjectError());
+                return Result.FromError<WorkItem>(parentResult.Error);
             }
 
             parent = parentResult.Data;
@@ -205,7 +200,7 @@ internal sealed class WorkItemsService(
                 }
             }
 
-            return await historyWriter.Record(insertedEntity.Id, actorId, WorkItemRevisionKind.Created, createdChanges.Data, ct);
+            return await historyWriter.Record(insertedEntity.Id, caller.UserId, WorkItemRevisionKind.Created, createdChanges.Data, ct);
         }, ct);
 
         return transactionResult.HasError
@@ -213,9 +208,9 @@ internal sealed class WorkItemsService(
             : Result.Ok(insertedEntity!.ToCoreModel());
     }
 
-    public async Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItem>> UpdateWorkItem(Caller caller, Guid id, string title, string? description, decimal? points, Guid? assignedToId, CancellationToken ct)
     {
-        var existing = await GetWorkItem(id, ct);
+        var existing = await GetWorkItemRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItem>(existing.Error);
@@ -252,7 +247,7 @@ internal sealed class WorkItemsService(
                 return MapItemUpdateError(updateResult.Error);
             }
 
-            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, changes.Data, ct);
+            return await historyWriter.Record(id, caller.UserId, WorkItemRevisionKind.Updated, changes.Data, ct);
         }, ct);
 
         if (transactionResult.HasError)
@@ -270,9 +265,9 @@ internal sealed class WorkItemsService(
         });
     }
 
-    public async Task<Result<WorkItem>> TransitionStatus(Guid id, Guid newStatusId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItem>> TransitionStatus(Caller caller, Guid id, Guid newStatusId, CancellationToken ct)
     {
-        var existing = await GetWorkItem(id, ct);
+        var existing = await GetWorkItemRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItem>(existing.Error);
@@ -316,7 +311,7 @@ internal sealed class WorkItemsService(
                 return MapItemUpdateError(updateResult.Error);
             }
 
-            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, changes, ct);
+            return await historyWriter.Record(id, caller.UserId, WorkItemRevisionKind.Updated, changes, ct);
         }, ct);
 
         return transactionResult.HasError
@@ -324,9 +319,9 @@ internal sealed class WorkItemsService(
             : Result.Ok(existing.Data with { StatusId = newStatusId, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result<WorkItem>> SetParent(Guid id, Guid? parentId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItem>> SetParent(Caller caller, Guid id, Guid? parentId, CancellationToken ct)
     {
-        var existing = await GetWorkItem(id, ct);
+        var existing = await GetWorkItemRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItem>(existing.Error);
@@ -334,7 +329,7 @@ internal sealed class WorkItemsService(
 
         if (parentId is null)
         {
-            return await ApplyParentUpdate(existing.Data, null, actorId, ct);
+            return await ApplyParentUpdate(existing.Data, null, caller.UserId, ct);
         }
 
         if (parentId == id)
@@ -342,19 +337,10 @@ internal sealed class WorkItemsService(
             return Result.FromError<WorkItem>(new WorkItemCannotBeItsOwnParentError());
         }
 
-        var parentResult = await workItemRepo.GetById(parentId.Value, ct);
+        var parentResult = await GetParent(caller, existing.Data.ProjectId, parentId.Value, ct);
         if (parentResult.HasError)
         {
-            return parentResult.Error switch
-            {
-                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                _ => Result.FromError<WorkItem>(new UnexpectedError()),
-            };
-        }
-
-        if (parentResult.Data.ProjectId != existing.Data.ProjectId)
-        {
-            return Result.FromError<WorkItem>(new ParentMustBeInSameProjectError());
+            return Result.FromError<WorkItem>(parentResult.Error);
         }
 
         var cycleCheck = await WouldCreateCycle(id, parentId.Value, ct);
@@ -368,12 +354,12 @@ internal sealed class WorkItemsService(
             return Result.FromError<WorkItem>(new ParentCycleDetectedError());
         }
 
-        return await ApplyParentUpdate(existing.Data, parentResult.Data, actorId, ct);
+        return await ApplyParentUpdate(existing.Data, parentResult.Data, caller.UserId, ct);
     }
 
-    public async Task<Result<WorkItem>> SetSprint(Guid id, Guid? sprintId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItem>> SetSprint(Caller caller, Guid id, Guid? sprintId, CancellationToken ct)
     {
-        var existing = await GetWorkItem(id, ct);
+        var existing = await GetWorkItemRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItem>(existing.Error);
@@ -393,7 +379,10 @@ internal sealed class WorkItemsService(
 
             if (sprintResult.Data.ProjectId != existing.Data.ProjectId)
             {
-                return Result.FromError<WorkItem>(new SprintNotInProjectError());
+                // A sprint in a project the caller can't see doesn't exist to them.
+                var sprintAccess = await projectAccess.RequireView(caller, sprintResult.Data.ProjectId, ct, new SprintNotFoundError());
+
+                return Result.FromError<WorkItem>(sprintAccess.HasError ? sprintAccess.Error : new SprintNotInProjectError());
             }
 
             if (sprintResult.Data.State == SprintState.Closed)
@@ -447,7 +436,7 @@ internal sealed class WorkItemsService(
                 }
             }
 
-            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, [change], ct);
+            return await historyWriter.Record(id, caller.UserId, WorkItemRevisionKind.Updated, [change], ct);
         }, ct);
 
         return transactionResult.HasError
@@ -455,7 +444,7 @@ internal sealed class WorkItemsService(
             : Result.Ok(existing.Data with { SprintId = sprintId, UpdatedAt = now });
     }
 
-    public async Task<Result> SoftDeleteWorkItem(Guid id, Guid actorId, CancellationToken ct)
+    public async Task<Result> SoftDeleteWorkItem(Caller caller, Guid id, CancellationToken ct)
     {
         // Read up front for its "KEY-N" snapshot, which orphaned children and linked items record.
         // Already gone means there's nothing to delete or record (deletes are idempotent).
@@ -463,6 +452,12 @@ internal sealed class WorkItemsService(
         if (itemResult.HasError)
         {
             return itemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        var access = await projectAccess.RequireContribute(caller, itemResult.Data.ProjectId, ct, new WorkItemNotFoundError());
+        if (access.HasError)
+        {
+            return access;
         }
 
         var itemKeys = await RevisionSnapshots.LoadItemKeys([itemResult.Data], projectRepo, ct);
@@ -487,7 +482,7 @@ internal sealed class WorkItemsService(
                 };
             }
 
-            var deletedRecord = await historyWriter.Record(id, actorId, WorkItemRevisionKind.Deleted, [], ct);
+            var deletedRecord = await historyWriter.Record(id, caller.UserId, WorkItemRevisionKind.Deleted, [], ct);
             if (deletedRecord.HasError)
             {
                 return deletedRecord;
@@ -501,7 +496,7 @@ internal sealed class WorkItemsService(
             }
 
             // Direct children are orphaned (parentId cleared) rather than blocked or cascade-deleted.
-            var orphanResult = await OrphanChildren(id, itemKey, actorId, ct);
+            var orphanResult = await OrphanChildren(id, itemKey, caller.UserId, ct);
             if (orphanResult.HasError)
             {
                 return orphanResult;
@@ -516,8 +511,58 @@ internal sealed class WorkItemsService(
 
             // And its links on either end, so a dangling link can't keep its relationship type
             // permanently blocked from deletion.
-            return await RemoveLinks(id, itemKey, actorId, ct);
+            return await RemoveLinks(id, itemKey, caller.UserId, ct);
         }, ct);
+    }
+
+    /// <summary>
+    /// Loads the item, then checks the caller has at least <paramref name="required"/> in its project. A missing
+    /// item and one in a project the caller can't see both fail with <see cref="WorkItemNotFoundError"/>.
+    /// </summary>
+    private async Task<Result<WorkItem>> GetWorkItemRequiring(Caller caller, Guid id, ProjectRole required, CancellationToken ct)
+    {
+        var result = await workItemRepo.GetById(id, ct);
+
+        if (result.HasError)
+        {
+            return result.Error switch
+            {
+                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
+                _ => Result.FromError<WorkItem>(new UnexpectedError()),
+            };
+        }
+
+        var access = await projectAccess.Require(caller, result.Data.ProjectId, required, ct, new WorkItemNotFoundError());
+
+        return access.HasError
+            ? Result.FromError<WorkItem>(access.Error)
+            : Result.Ok(result.Data.ToCoreModel());
+    }
+
+    /// <summary>
+    /// Loads the would-be parent of an item in <paramref name="projectId"/>. It must be in the same project; one in
+    /// another project the caller can't see fails with <see cref="WorkItemNotFoundError"/>, as if it didn't exist.
+    /// </summary>
+    private async Task<Result<WorkItemEntity>> GetParent(Caller caller, Guid projectId, Guid parentId, CancellationToken ct)
+    {
+        var parentResult = await workItemRepo.GetById(parentId, ct);
+        if (parentResult.HasError)
+        {
+            return parentResult.Error switch
+            {
+                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItemEntity>(new WorkItemNotFoundError()),
+                _ => Result.FromError<WorkItemEntity>(new UnexpectedError()),
+            };
+        }
+
+        if (parentResult.Data.ProjectId != projectId)
+        {
+            var parentAccess = await projectAccess.RequireView(caller, parentResult.Data.ProjectId, ct, new WorkItemNotFoundError());
+
+            return Result.FromError<WorkItemEntity>(parentAccess.HasError ? parentAccess.Error : new ParentMustBeInSameProjectError());
+        }
+
+        return Result.Ok(parentResult.Data);
     }
 
     private async Task<Result> OrphanChildren(Guid id, string? itemKey, Guid actorId, CancellationToken ct)

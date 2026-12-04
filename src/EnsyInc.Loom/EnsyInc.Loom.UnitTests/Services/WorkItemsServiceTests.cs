@@ -100,7 +100,8 @@ public sealed class WorkItemsServiceTests
             _sprintRepoMock.Object,
             _unitOfWorkMock.Object,
             new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object),
-            new SprintMembershipWriter(_sprintWorkItemRepoMock.Object));
+            new SprintMembershipWriter(_sprintWorkItemRepoMock.Object),
+            new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     private static WorkItemEntity CreateWorkItemEntity(Guid? id = null, Guid? projectId = null, Guid? parentId = null)
@@ -172,7 +173,7 @@ public sealed class WorkItemsServiceTests
                 return Result.Ok(inserted);
             });
 
-        var result = await _sut.CreateWorkItem(item, [], item.CreatedById, CancellationToken.None);
+        var result = await _sut.CreateWorkItem(TestCallers.SiteAdmin, item, [], CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.NotNull(inserted);
@@ -188,7 +189,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemEntity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<WorkItemEntity>(new UniqueConstraintViolationError(new InvalidOperationException())));
 
-        var result = await _sut.CreateWorkItem(item, [], item.CreatedById, CancellationToken.None);
+        var result = await _sut.CreateWorkItem(TestCallers.SiteAdmin, item, [], CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -205,7 +206,7 @@ public sealed class WorkItemsServiceTests
             .ReturnsAsync(Result.FromError<IEnumerable<WorkItemFieldEntity>>(new UnexpectedError()));
 
         var fieldValue = new WorkItemField { WorkItemId = Guid.Empty, FieldId = field.Id, ValueText = "Some notes" };
-        var result = await _sut.CreateWorkItem(item, [fieldValue], item.CreatedById, CancellationToken.None);
+        var result = await _sut.CreateWorkItem(TestCallers.SiteAdmin, item, [fieldValue], CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -220,7 +221,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateWorkItem(entity.Id, "New title", null, null, null, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.UpdateWorkItem(TestCallers.SiteAdmin, entity.Id, "New title", null, null, null, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
@@ -245,7 +246,7 @@ public sealed class WorkItemsServiceTests
                 return Result.FromError<WorkItemRevisionEntity>(new UnexpectedError());
             });
 
-        var result = await _sut.UpdateWorkItem(entity.Id, "New title", null, null, null, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.UpdateWorkItem(TestCallers.SiteAdmin, entity.Id, "New title", null, null, null, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -264,7 +265,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.TransitionStatus(entity.Id, newStatusId, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.TransitionStatus(TestCallers.SiteAdmin, entity.Id, newStatusId, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
@@ -282,7 +283,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.SetParent(entity.Id, parent.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SetParent(TestCallers.SiteAdmin, entity.Id, parent.Id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
@@ -303,7 +304,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
 
-        var result = await _sut.SetParent(entity.Id, parent.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SetParent(TestCallers.SiteAdmin, entity.Id, parent.Id, CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.Equal(parent.Id, result.Data.ParentId);
@@ -323,7 +324,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(child.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SoftDeleteWorkItem(TestCallers.SiteAdmin, id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -347,7 +348,7 @@ public sealed class WorkItemsServiceTests
                 return Result.FromError(new UpdateOperationFailedError());
             });
 
-        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SoftDeleteWorkItem(TestCallers.SiteAdmin, id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -383,7 +384,7 @@ public sealed class WorkItemsServiceTests
                 return Result.FromError<SprintWorkItemEntity>(new UniqueConstraintViolationError(new InvalidOperationException()));
             });
 
-        var result = await _sut.SetSprint(entity.Id, sprint.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SetSprint(TestCallers.SiteAdmin, entity.Id, sprint.Id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -405,7 +406,7 @@ public sealed class WorkItemsServiceTests
         _relRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<int>(new UnexpectedError()));
 
-        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SoftDeleteWorkItem(TestCallers.SiteAdmin, id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
