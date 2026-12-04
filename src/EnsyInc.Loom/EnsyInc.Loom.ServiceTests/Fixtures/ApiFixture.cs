@@ -63,6 +63,14 @@ public sealed class ApiFixture : IAsyncLifetime, IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>Deletes the user <paramref name="token"/> belongs to (<c>DELETE /users/me</c>). Used by test cleanup.</summary>
+    public async Task DeleteUser(string token, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "/users/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await Client.SendAsync(request, ct);
+    }
+
     private static HttpClientHandler NewCertBypassHandler()
         => new() { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
 

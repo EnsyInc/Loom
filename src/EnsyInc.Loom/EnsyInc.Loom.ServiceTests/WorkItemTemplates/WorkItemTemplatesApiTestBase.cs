@@ -16,6 +16,7 @@ public abstract class WorkItemTemplatesApiTestBase(ApiFixture fixture) : IAsyncD
     protected ApiFixture Fixture { get; } = fixture;
 
     private readonly Stack<Func<CancellationToken, Task>> _cleanups = new();
+    private readonly List<string> _userTokens = [];
 
     public async ValueTask DisposeAsync()
     {
@@ -23,6 +24,12 @@ public abstract class WorkItemTemplatesApiTestBase(ApiFixture fixture) : IAsyncD
         while (_cleanups.TryPop(out var cleanup))
         {
             await cleanup(ct);
+        }
+
+        // Users go last, after every other cleanup (some of which, e.g. deleting a saved query, run as them).
+        foreach (var token in _userTokens)
+        {
+            await Fixture.DeleteUser(token, ct);
         }
 
         GC.SuppressFinalize(this);
@@ -34,6 +41,12 @@ public abstract class WorkItemTemplatesApiTestBase(ApiFixture fixture) : IAsyncD
     /// to assert on the creation response itself, e.g. <c>TrackCleanup(c => Fixture.Client.DeleteAsync($"/statuses/{created.Id}", c))</c>.
     /// </summary>
     protected void TrackCleanup(Func<CancellationToken, Task> cleanup) => _cleanups.Push(cleanup);
+
+    /// <summary>
+    /// Registers a user, by a bearer token for them, to be deleted (<c>DELETE /users/me</c>) on dispose,
+    /// after all other cleanups. For tests that provision extra users with freshly-minted tokens.
+    /// </summary>
+    protected void TrackUserCleanup(string token) => _userTokens.Add(token);
 
     protected async Task<GetStatusResponse> CreateStatus(string name, StatusCategory category, CancellationToken ct)
     {
