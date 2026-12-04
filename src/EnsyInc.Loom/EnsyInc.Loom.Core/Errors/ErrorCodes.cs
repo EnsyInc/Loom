@@ -122,4 +122,10 @@ public static class ErrorCodes
     public const string SprintNotInProjectError = "[SprintNotInProjectError]";
 
     #endregion
+
+    #region WorkItemQueries
+
+    public const string WorkItemQueryInvalidError = "[WorkItemQueryInvalidError]";
+
+    #endregion
 }

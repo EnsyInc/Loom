@@ -42,7 +42,8 @@ public static class ServiceCollectionsExtensions
             .AddScoped<IWorkItemRevisionRepo, WorkItemRevisionRepo>()
             .AddScoped<IWorkItemRevisionChangeRepo, WorkItemRevisionChangeRepo>()
             .AddScoped<ISprintRepo, SprintRepo>()
-            .AddScoped<ISprintWorkItemRepo, SprintWorkItemRepo>();
+            .AddScoped<ISprintWorkItemRepo, SprintWorkItemRepo>()
+            .AddScoped<IWorkItemQueryRepo, WorkItemQueryRepo>();
 
     private static DbContextOptions<LoomDbContext> GetDbContextOptions(DbConfig dbConfig)
         => new DbContextOptionsBuilder<LoomDbContext>()
