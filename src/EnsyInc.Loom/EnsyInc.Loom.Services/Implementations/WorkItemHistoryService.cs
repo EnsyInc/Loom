@@ -15,10 +15,29 @@ namespace EnsyInc.Loom.Services.Implementations;
 internal sealed class WorkItemHistoryService(
     IWorkItemRevisionRepo revisionRepo,
     IWorkItemRevisionChangeRepo changeRepo,
-    IWorkItemRepo workItemRepo) : IWorkItemHistoryService
+    IWorkItemRepo workItemRepo,
+    ProjectAccess projectAccess) : IWorkItemHistoryService
 {
-    public async Task<Result<IEnumerable<WorkItemRevisionWithChanges>>> GetHistory(Guid workItemId, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItemRevisionWithChanges>>> GetHistory(Caller caller, Guid workItemId, CancellationToken ct)
     {
+        // Read including deleted items, whose history stays readable to those who can see their project.
+        var projectId = await workItemRepo.GetProjectIdIncludingDeleted(workItemId, ct);
+        if (projectId.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(projectId.Error);
+        }
+
+        if (projectId.Data is null)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(new WorkItemNotFoundError());
+        }
+
+        var access = await projectAccess.RequireView(caller, projectId.Data.Value, ct, new WorkItemNotFoundError());
+        if (access.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(access.Error);
+        }
+
         var revisions = await revisionRepo.GetManyByExpression(r => r.WorkItemId == workItemId, ct);
         if (revisions.HasError)
         {
