@@ -15,5 +15,12 @@ internal static class UserMapper
                 CreatedAt: coreModel.CreatedAt,
                 UpdatedAt: coreModel.UpdatedAt,
                 IsAdmin: isAdmin);
+
+        public UserSummaryResponse ToSummaryModel()
+            => new(
+                Id: coreModel.Id,
+                FirstName: coreModel.FirstName,
+                LastName: coreModel.LastName,
+                Email: coreModel.Email);
     }
 }

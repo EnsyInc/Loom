@@ -77,6 +77,21 @@ internal sealed class UsersService(IUserRepo userRepo, ISavedQueryRepo savedQuer
         return Result.Ok(insertResult.Data.ToCoreModel());
     }
 
+    public async Task<Result<IEnumerable<User>>> SearchUsers(string? search, CancellationToken ct)
+    {
+        var term = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        var result = await userRepo.Search(term, IUsersService.MaxSearchResults, ct);
+
+        return result.HasError
+            ? Result.FromError<IEnumerable<User>>(new UnexpectedError())
+            : Result.Ok(result.Data.Select(u => u.ToCoreModel()));
+    }
+
+    public Task<Result> DeleteUser(Caller caller, Guid id, CancellationToken ct)
+        => caller.IsSiteAdmin
+            ? SoftDeleteUser(id, ct)
+            : Task.FromResult(Result.FromError(new ForbiddenError()));
+
     public Task<Result> SoftDeleteUser(Guid id, CancellationToken ct)
         => unitOfWork.RunInTransaction(async () =>
         {

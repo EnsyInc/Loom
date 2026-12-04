@@ -17,7 +17,8 @@ namespace EnsyInc.Loom.UnitTests.Services;
 // Only covers scenarios ServiceTests (black-box, against a real running instance) can't reach:
 // UpsertOnLogin's insert racing with a concurrent first login for the same entraObjectId, the
 // update failing after a successful existence pre-check (the row vanishes in between), and
-// SoftDeleteUser racing with a concurrent delete or failing partway (so the transaction rolls back).
+// SoftDeleteUser racing with a concurrent delete or failing partway (so the transaction rolls back), and
+// SearchUsers' repo failure and the result cap (50) it asks the repo for.
 public sealed class UsersServiceTests
 {
     private readonly Mock<IUserRepo> _userRepoMock = new();
@@ -125,5 +126,32 @@ public sealed class UsersServiceTests
 
         Assert.False(result.HasError);
         _savedQueryRepoMock.Verify(r => r.SoftDelete(It.IsAny<Expression<Func<SavedQueryEntity, bool>>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SearchUsers_RepoFails_ReturnsUnexpectedError()
+    {
+        _userRepoMock.Setup(r => r.Search(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError<IReadOnlyList<UserEntity>>(new UnexpectedError()));
+
+        var result = await _sut.SearchUsers("anyone", CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Theory]
+    [InlineData("  ada  ", "ada")]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public async Task SearchUsers_PassesTrimmedTermAndResultCapToRepo(string? search, string? expectedTerm)
+    {
+        _userRepoMock.Setup(r => r.Search(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok<IReadOnlyList<UserEntity>>([CreateEntity()]));
+
+        var result = await _sut.SearchUsers(search, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        _userRepoMock.Verify(r => r.Search(expectedTerm, 50, It.IsAny<CancellationToken>()), Times.Once);
     }
 }
