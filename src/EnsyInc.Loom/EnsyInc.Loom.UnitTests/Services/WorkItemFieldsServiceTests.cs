@@ -53,7 +53,8 @@ public sealed class WorkItemFieldsServiceTests
             _tplFieldOptionRepoMock.Object,
             _userRepoMock.Object,
             _unitOfWorkMock.Object,
-            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object));
+            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object),
+            new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     [Fact]
@@ -91,7 +92,7 @@ public sealed class WorkItemFieldsServiceTests
             });
 
         var value = new WorkItemField { WorkItemId = workItem.Id, FieldId = field.Id, ValueText = "Some notes" };
-        var result = await _sut.SetFieldValue(value, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SetFieldValue(TestCallers.SiteAdmin, value, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);

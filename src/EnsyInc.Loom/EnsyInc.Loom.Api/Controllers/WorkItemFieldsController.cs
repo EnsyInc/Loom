@@ -23,11 +23,11 @@ public sealed class WorkItemFieldsController(
     IValidator<SetWorkItemFieldValueRequest> setFieldValueValidator)
     : ControllerBase
 {
-    /// <summary>Lists a work item's custom field values.</summary>
+    /// <summary>Lists a work item's custom field values. Any member of the item's project can list them.</summary>
     /// <param name="workItemId">The item's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The item's field values.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpGet]
     [ProducesResponseType(typeof(GetWorkItemFieldValuesResponse), StatusCodes.Status200OK)]
@@ -35,7 +35,13 @@ public sealed class WorkItemFieldsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetFieldValues(Guid workItemId, CancellationToken ct)
     {
-        var result = await fieldsService.ListFieldValues(workItemId, ct);
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await fieldsService.ListFieldValues(caller.Data, workItemId, ct);
 
         return result switch
         {
@@ -55,30 +61,33 @@ public sealed class WorkItemFieldsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The field's value.</response>
     /// <response code="400">The request failed validation, the field doesn't belong to the item's type, the value doesn't match the field's data type, or the option doesn't belong to the field.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{fieldId:guid}")]
     [ProducesResponseType(typeof(GetWorkItemFieldValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetFieldValue(Guid workItemId, Guid fieldId, SetWorkItemFieldValueRequest request, CancellationToken ct)
     {
         await setFieldValueValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
         var value = request.ToCoreModel(workItemId, fieldId);
-        var result = await fieldsService.SetFieldValue(value, currentUserId.Data, ct);
+        var result = await fieldsService.SetFieldValue(caller.Data, value, ct);
 
         return result switch
         {
             { HasError: false } => Ok(result.Data.ToPublicModel()),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
             { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
             { HasError: true, Error: OptionNotValidForFieldError e } => BadRequest(ErrorResponses.OptionNotValidForFieldError(e.FieldId, e.OptionId)),
@@ -92,27 +101,30 @@ public sealed class WorkItemFieldsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The value is cleared (or already was).</response>
     /// <response code="400">The field is a MultiOption field - remove its options individually instead - or it is required, so its value can't be cleared.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteFieldValue(Guid workItemId, Guid fieldId, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await fieldsService.DeleteFieldValue(workItemId, fieldId, currentUserId.Data, ct);
+        var result = await fieldsService.DeleteFieldValue(caller.Data, workItemId, fieldId, ct);
 
         return result switch
         {
             { HasError: false } => NoContent(),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
             { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
             { HasError: true, Error: RequiredFieldCannotBeClearedError e } => BadRequest(ErrorResponses.RequiredFieldCannotBeClearedError(e.FieldId)),
@@ -127,27 +139,30 @@ public sealed class WorkItemFieldsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The field value row for the selected option.</response>
     /// <response code="400">The field doesn't belong to the item's type, isn't a MultiOption field, or the option doesn't belong to the field.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{fieldId:guid}/options/{optionId:guid}")]
     [ProducesResponseType(typeof(GetWorkItemFieldValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await fieldsService.AddMultiOptionValue(workItemId, fieldId, optionId, currentUserId.Data, ct);
+        var result = await fieldsService.AddMultiOptionValue(caller.Data, workItemId, fieldId, optionId, ct);
 
         return result switch
         {
             { HasError: false } => Ok(result.Data.ToPublicModel()),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
             { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
             { HasError: true, Error: OptionNotValidForFieldError e } => BadRequest(ErrorResponses.OptionNotValidForFieldError(e.FieldId, e.OptionId)),
@@ -162,26 +177,30 @@ public sealed class WorkItemFieldsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The option is deselected (or already was).</response>
     /// <response code="400">The field is required and this is its last selected option.</response>
-    /// <response code="404">The signed-in user has no matching profile.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">The item is in a project the signed-in user can't see, or the signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}/options/{optionId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await fieldsService.RemoveMultiOptionValue(workItemId, fieldId, optionId, currentUserId.Data, ct);
+        var result = await fieldsService.RemoveMultiOptionValue(caller.Data, workItemId, fieldId, optionId, ct);
 
         return result switch
         {
             { HasError: false } => NoContent(),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: RequiredFieldCannotBeClearedError e } => BadRequest(ErrorResponses.RequiredFieldCannotBeClearedError(e.FieldId)),
             _ => throw new UnhandledResultErrorException(),
         };

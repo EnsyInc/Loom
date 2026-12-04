@@ -17,18 +17,15 @@ internal sealed class WorkItemFieldsService(
     ITplWorkItemFieldOptionRepo tplFieldOptionRepo,
     IUserRepo userRepo,
     IUnitOfWork unitOfWork,
-    WorkItemHistoryWriter historyWriter) : IWorkItemFieldsService
+    WorkItemHistoryWriter historyWriter,
+    ProjectAccess projectAccess) : IWorkItemFieldsService
 {
-    public async Task<Result<IEnumerable<WorkItemField>>> ListFieldValues(Guid workItemId, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItemField>>> ListFieldValues(Caller caller, Guid workItemId, CancellationToken ct)
     {
-        var workItemResult = await workItemRepo.GetById(workItemId, ct);
+        var workItemResult = await GetWorkItem(caller, workItemId, ProjectRole.Viewer, ct);
         if (workItemResult.HasError)
         {
-            return workItemResult.Error switch
-            {
-                EntityNotFoundError<WorkItemEntity> => Result.FromError<IEnumerable<WorkItemField>>(new WorkItemNotFoundError()),
-                _ => Result.FromError<IEnumerable<WorkItemField>>(new UnexpectedError()),
-            };
+            return Result.FromError<IEnumerable<WorkItemField>>(workItemResult.Error);
         }
 
         var result = await fieldValueRepo.GetManyByExpression(f => f.WorkItemId == workItemId, ct);
@@ -37,9 +34,9 @@ internal sealed class WorkItemFieldsService(
             : Result.Ok(result.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<WorkItemField>> SetFieldValue(WorkItemField value, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItemField>> SetFieldValue(Caller caller, WorkItemField value, CancellationToken ct)
     {
-        var contextCheck = await ValidateFieldContext(value.WorkItemId, value.FieldId, ct);
+        var contextCheck = await ValidateFieldContext(caller, value.WorkItemId, value.FieldId, ct);
         if (contextCheck.HasError)
         {
             return Result.FromError<WorkItemField>(contextCheck.Error);
@@ -116,7 +113,7 @@ internal sealed class WorkItemFieldsService(
                 saved = updateResult.Data;
             }
 
-            return await historyWriter.Record(value.WorkItemId, actorId, WorkItemRevisionKind.Updated, changes, ct);
+            return await historyWriter.Record(value.WorkItemId, caller.UserId, WorkItemRevisionKind.Updated, changes, ct);
         }, ct);
 
         if (transactionResult.HasError)
@@ -129,9 +126,9 @@ internal sealed class WorkItemFieldsService(
             : Result.Ok(saved!);
     }
 
-    public async Task<Result<WorkItemField>> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItemField>> AddMultiOptionValue(Caller caller, Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
-        var contextCheck = await ValidateFieldContext(workItemId, fieldId, ct);
+        var contextCheck = await ValidateFieldContext(caller, workItemId, fieldId, ct);
         if (contextCheck.HasError)
         {
             return Result.FromError<WorkItemField>(contextCheck.Error);
@@ -176,7 +173,7 @@ internal sealed class WorkItemFieldsService(
 
             inserted = insertResult.Data.ToCoreModel();
 
-            return await historyWriter.Record(workItemId, actorId, WorkItemRevisionKind.Updated, [change], ct);
+            return await historyWriter.Record(workItemId, caller.UserId, WorkItemRevisionKind.Updated, [change], ct);
         }, ct);
 
         if (transactionResult.HasError)
@@ -189,8 +186,21 @@ internal sealed class WorkItemFieldsService(
             : Result.Ok(inserted!);
     }
 
-    public async Task<Result> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, Guid actorId, CancellationToken ct)
+    public async Task<Result> RemoveMultiOptionValue(Caller caller, Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
+        // An item that doesn't exist has no option selected, so there is nothing to remove (idempotent).
+        var workItemResult = await workItemRepo.GetById(workItemId, ct);
+        if (workItemResult.HasError)
+        {
+            return workItemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        var access = await projectAccess.RequireContribute(caller, workItemResult.Data.ProjectId, ct, new WorkItemNotFoundError());
+        if (access.HasError)
+        {
+            return access;
+        }
+
         var existing = await fieldValueRepo.GetByExpression(f => f.WorkItemId == workItemId && f.FieldId == fieldId && f.ValueOptionId == optionId, ct);
         if (existing.HasError)
         {
@@ -218,12 +228,12 @@ internal sealed class WorkItemFieldsService(
             }
         }
 
-        return await DeleteAndRecord(existing.Data, actorId, ct);
+        return await DeleteAndRecord(existing.Data, caller.UserId, ct);
     }
 
-    public async Task<Result> DeleteFieldValue(Guid workItemId, Guid fieldId, Guid actorId, CancellationToken ct)
+    public async Task<Result> DeleteFieldValue(Caller caller, Guid workItemId, Guid fieldId, CancellationToken ct)
     {
-        var contextCheck = await ValidateFieldContext(workItemId, fieldId, ct);
+        var contextCheck = await ValidateFieldContext(caller, workItemId, fieldId, ct);
         if (contextCheck.HasError)
         {
             return Result.FromError(contextCheck.Error);
@@ -245,7 +255,7 @@ internal sealed class WorkItemFieldsService(
             return Result.FromError(new RequiredFieldCannotBeClearedError(fieldId));
         }
 
-        return await DeleteAndRecord(existing.Data, actorId, ct);
+        return await DeleteAndRecord(existing.Data, caller.UserId, ct);
     }
 
     /// <summary>
@@ -280,18 +290,15 @@ internal sealed class WorkItemFieldsService(
     }
 
     /// <summary>
-    /// Checks that <paramref name="fieldId"/> is a field of <paramref name="workItemId"/>'s type.
+    /// Checks that the caller can change <paramref name="workItemId"/>'s field values (Contributor in its project)
+    /// and that <paramref name="fieldId"/> is a field of its type.
     /// </summary>
-    private async Task<Result<TplWorkItemFieldEntity>> ValidateFieldContext(Guid workItemId, Guid fieldId, CancellationToken ct)
+    private async Task<Result<TplWorkItemFieldEntity>> ValidateFieldContext(Caller caller, Guid workItemId, Guid fieldId, CancellationToken ct)
     {
-        var workItemResult = await workItemRepo.GetById(workItemId, ct);
+        var workItemResult = await GetWorkItem(caller, workItemId, ProjectRole.Contributor, ct);
         if (workItemResult.HasError)
         {
-            return workItemResult.Error switch
-            {
-                EntityNotFoundError<WorkItemEntity> => Result.FromError<TplWorkItemFieldEntity>(new WorkItemNotFoundError()),
-                _ => Result.FromError<TplWorkItemFieldEntity>(new UnexpectedError()),
-            };
+            return Result.FromError<TplWorkItemFieldEntity>(workItemResult.Error);
         }
 
         var fieldResult = await tplFieldRepo.GetById(fieldId, ct);
@@ -301,6 +308,29 @@ internal sealed class WorkItemFieldsService(
         }
 
         return Result.Ok(fieldResult.Data);
+    }
+
+    /// <summary>
+    /// Loads the item, then checks the caller has at least <paramref name="required"/> in its project. A missing
+    /// item and one in a project the caller can't see both fail with <see cref="WorkItemNotFoundError"/>.
+    /// </summary>
+    private async Task<Result<WorkItemEntity>> GetWorkItem(Caller caller, Guid workItemId, ProjectRole required, CancellationToken ct)
+    {
+        var workItemResult = await workItemRepo.GetById(workItemId, ct);
+        if (workItemResult.HasError)
+        {
+            return workItemResult.Error switch
+            {
+                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItemEntity>(new WorkItemNotFoundError()),
+                _ => Result.FromError<WorkItemEntity>(new UnexpectedError()),
+            };
+        }
+
+        var access = await projectAccess.Require(caller, workItemResult.Data.ProjectId, required, ct, new WorkItemNotFoundError());
+
+        return access.HasError
+            ? Result.FromError<WorkItemEntity>(access.Error)
+            : Result.Ok(workItemResult.Data);
     }
 
     private async Task<Result<WorkItemField>> UpdateFieldValue(WorkItemFieldEntity existing, WorkItemField value, CancellationToken ct)
