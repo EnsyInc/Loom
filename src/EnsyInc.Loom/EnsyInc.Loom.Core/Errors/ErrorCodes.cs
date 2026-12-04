@@ -73,6 +73,7 @@ public static class ErrorCodes
 
     public const string WorkItemNotFoundError = "[WorkItemNotFoundError]";
     public const string TypeNotOptedIntoProjectError = "[TypeNotOptedIntoProjectError]";
+    public const string TypeInUseInProjectError = "[TypeInUseInProjectError]";
     public const string TypeHasNoInitialStatusError = "[TypeHasNoInitialStatusError]";
     public const string InvalidStatusTransitionError = "[InvalidStatusTransitionError]";
     public const string WorkItemCannotBeItsOwnParentError = "[WorkItemCannotBeItsOwnParentError]";

@@ -6,6 +6,8 @@ public sealed record WorkItemNotFoundError() : Error(ErrorCodes.WorkItemNotFound
 
 public sealed record TypeNotOptedIntoProjectError() : Error(ErrorCodes.TypeNotOptedIntoProjectError, "The project has not opted into this work item type.");
 
+public sealed record TypeInUseInProjectError() : Error(ErrorCodes.TypeInUseInProjectError, "The project still has work items of this type, so it cannot opt out of it.");
+
 public sealed record TypeHasNoInitialStatusError() : Error(ErrorCodes.TypeHasNoInitialStatusError, "The work item type has no initial status configured yet.");
 
 public sealed record InvalidStatusTransitionError() : Error(ErrorCodes.InvalidStatusTransitionError, "There is no transition from the work item's current status to the requested status.");

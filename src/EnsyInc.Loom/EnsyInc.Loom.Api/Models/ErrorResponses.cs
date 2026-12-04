@@ -36,6 +36,8 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse TypeNotOptedIntoProjectError = new("TypeNotOptedIntoProject", "The project has not opted into this work item type.", []);
 
+    public static readonly ErrorResponse TypeInUseInProjectError = new("TypeInUseInProject", "The project still has work items of this type, so it cannot opt out of it.", []);
+
     public static readonly ErrorResponse TypeHasNoInitialStatusError = new("TypeHasNoInitialStatus", "The work item type has no initial status configured yet.", []);
 
     public static readonly ErrorResponse InvalidStatusTransitionError = new("InvalidStatusTransition", "There is no transition from the work item's current status to the requested status.", []);
