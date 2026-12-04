@@ -251,10 +251,17 @@ Do this before or alongside Phase 6 — sprint burndown reads from it.
 
 ---
 
-## Phase 7 — Saved queries
+## Phase 7 — Saved queries (done)
 
 **Depends on:** Phase 3 (built-in fields to filter on) and its custom-field
 indexes.
+
+- **Open question 6 resolved** (2026-12-04): `GET /work-items` had no
+  custom-field filters, sorting or paging, so this phase also builds a
+  structured filter run with `POST /work-items/query` (custom-field
+  operators per data type, `me` / active-sprint placeholders, sort, paging).
+  `SavedQuery` stores that filter as JSON, owned by a user, private or
+  shared, optionally tied to a project — see `loom-data-model.md`.
 
 - **Open question 6** says this is explicitly deferred until querying
   itself is designed — Phase 3's `GET /work-items` filter endpoint *is* that

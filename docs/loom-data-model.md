@@ -4,8 +4,8 @@ Entity-relationship diagram of the core backend model, companion to
 [high-level-design.md](high-level-design.md). Implemented so far: `Project`,
 the `Tpl*` work item type templates and their links, `User`, `WorkItem`,
 `WorkItemField`, `WorkItemRelType`, `WorkItemRel`, `WorkItemRevision`,
-`WorkItemRevisionChange`, `Sprint` and `SprintWorkItem` (phases 0–6 of
-[work-breakdown.md](work-breakdown.md)). Saved queries are still design only.
+`WorkItemRevisionChange`, `Sprint`, `SprintWorkItem` and `SavedQuery`
+(phases 0–7 of [work-breakdown.md](work-breakdown.md)).
 
 Design choices worth calling out before the diagram:
 
@@ -133,6 +133,14 @@ erDiagram
         string exitReason "Completed|CarriedOver|ReturnedToBacklog|Removed|ItemDeleted"
         uuid carriedOverFromSprintId FK
     }
+    SavedQuery {
+        uuid id PK
+        uuid ownerId FK
+        uuid projectId FK
+        string name
+        bool isShared
+        json definition "filter + sort"
+    }
     WorkItemRevision {
         uuid id PK
         uuid workItemId FK
@@ -169,6 +177,8 @@ erDiagram
     Sprint |o--o{ WorkItem : "current sprint of"
     Sprint ||--o{ SprintWorkItem : "membership of"
     WorkItem ||--o{ SprintWorkItem : "stints of"
+    User ||--o{ SavedQuery : owns
+    Project |o--o{ SavedQuery : "scopes"
     WorkItem |o--o{ WorkItem : "parent of"
     User |o--o{ WorkItem : "assigned to"
     User ||--o{ WorkItem : creates
@@ -268,6 +278,7 @@ express them, otherwise in the service layer.
 - `Sprint`:
   - `(projectId, name)` is unique, and `endDate >= startDate`.
   - At most one sprint per project has state `Active`.
+- `SavedQuery`: `(ownerId, name)` is unique.
 - `SprintWorkItem`: at most one open row (`leftAt` null) per work item, and
   it is for the item's current `sprintId`.
 - `WorkItemRelType`: `name` is unique. It cannot be deleted while links use
@@ -391,6 +402,26 @@ express them, otherwise in the service layer.
    and `TplWorkItem`, so nothing built now blocks adding it later.*
 6. **Saved queries.** Deferred until querying is designed. Custom field
    filters will run against the typed `WorkItemField` columns.
+
+   *Decided 2026-12-04 (phase 7):*
+   - **A structured filter**, run ad hoc with `POST /work-items/query`
+     (`GET /work-items` is unchanged). Built-in parts: projects, types,
+     statuses, status categories, assignee (users, `me`, unassigned),
+     sprint (sprints, the active sprint, backlog) and parents. Custom field
+     conditions use operators that fit the field's data type; options
+     compare by `rank`, so "priority ≥ Medium" works. Parts are ANDed;
+     values within a part are ORed. No nested boolean groups.
+   - **`me` and "active sprint"** resolve when the query runs, so one saved
+     query serves every user and every sprint.
+   - **Sort** by one key (built-in or one custom field, empty values last)
+     with a stable tie-break, and **offset/limit paging** with a total.
+   - **`SavedQuery`** belongs to its creator and is private unless
+     `isShared`; shared ones are visible to everyone, editable only by the
+     owner. Names are unique per owner. An optional `projectId` ties it to
+     one project; without it the query is cross-project.
+   - The filter is stored as **JSON** (`definition`) and validated on save.
+     A condition on a field or option deleted later matches nothing, and
+     the results carry a warning.
 7. **Board layouts.** Per-user column order can live in the front end at
    first. If a layout needs to follow a user across devices or be shared,
    it needs a board/view entity owned by a user and a project.
