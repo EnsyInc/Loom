@@ -43,6 +43,8 @@ public sealed class LoomDbContext : DbContext
 
     public DbSet<SavedQueryEntity> SavedQueries { get; init; }
 
+    public DbSet<ProjectMemberEntity> ProjectMembers { get; init; }
+
     public LoomDbContext(DbContextOptions<LoomDbContext> options) : base(options)
     {
         ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
@@ -70,5 +72,6 @@ public sealed class LoomDbContext : DbContext
         modelBuilder.Entity<SprintEntity>().Configure();
         modelBuilder.Entity<SprintWorkItemEntity>().Configure();
         modelBuilder.Entity<SavedQueryEntity>().Configure();
+        modelBuilder.Entity<ProjectMemberEntity>().Configure();
     }
 }

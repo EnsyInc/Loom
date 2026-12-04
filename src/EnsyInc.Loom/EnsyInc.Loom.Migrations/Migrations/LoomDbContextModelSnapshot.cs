@@ -64,6 +64,48 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.ToTable("Projects");
                 });
 
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.ProjectMemberEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWSEQUENTIALID()");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .ValueGeneratedOnUpdate()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("ProjectId", "UserId")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL");
+
+                    b.ToTable("ProjectMembers");
+                });
+
             modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.ProjectWorkItemTypeEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -907,6 +949,21 @@ namespace EnsyInc.Loom.Migrations.Migrations
                         .HasFilter("[DeletedAt] IS NULL");
 
                     b.ToTable("WorkItemTypeStatuses");
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.ProjectMemberEntity", b =>
+                {
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.ProjectEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.ProjectWorkItemTypeEntity", b =>
