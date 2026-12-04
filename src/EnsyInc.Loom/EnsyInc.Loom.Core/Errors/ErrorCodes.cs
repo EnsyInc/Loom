@@ -109,4 +109,17 @@ public static class ErrorCodes
     public const string WorkItemLinkAlreadyExistsError = "[WorkItemLinkAlreadyExistsError]";
 
     #endregion
+
+    #region Sprints
+
+    public const string SprintNotFoundError = "[SprintNotFoundError]";
+    public const string SprintNameAlreadyExistsError = "[SprintNameAlreadyExistsError]";
+    public const string SprintClosedError = "[SprintClosedError]";
+    public const string SprintHasItemsError = "[SprintHasItemsError]";
+    public const string SprintNotPlannedError = "[SprintNotPlannedError]";
+    public const string ActiveSprintExistsError = "[ActiveSprintExistsError]";
+    public const string SprintNotActiveError = "[SprintNotActiveError]";
+    public const string SprintNotInProjectError = "[SprintNotInProjectError]";
+
+    #endregion
 }

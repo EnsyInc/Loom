@@ -10,7 +10,7 @@ using EnsyNet.DataAccess.Abstractions.Errors;
 
 namespace EnsyInc.Loom.Services.Implementations;
 
-internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, IUnitOfWork unitOfWork) : IProjectsService
+internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, IUnitOfWork unitOfWork) : IProjectsService
 {
     public async Task<Result<IEnumerable<Project>>> ListProjects(CancellationToken ct)
     {
@@ -91,8 +91,15 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
             // Also removes the project's opt-in links, so a work item type it used isn't left
             // permanently blocked from deletion by a link to a project that no longer exists.
             var linksResult = await projectTypeRepo.SoftDelete(l => l.ProjectId == id, ct);
+            if (linksResult.HasError && linksResult.Error is not BulkDeleteOperationFailedError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
 
-            return linksResult.HasError && linksResult.Error is not BulkDeleteOperationFailedError
+            // The project's sprints go with it. Zero matches (no sprints) is fine.
+            var sprintsResult = await sprintRepo.SoftDelete(s => s.ProjectId == id, ct);
+
+            return sprintsResult.HasError && sprintsResult.Error is not BulkDeleteOperationFailedError
                 ? Result.FromError(new UnexpectedError())
                 : Result.Ok();
         }, ct);

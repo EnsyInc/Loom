@@ -16,6 +16,7 @@ public sealed class ProjectsServiceTests
 {
     private readonly Mock<IProjectRepo> _projectRepoMock = new();
     private readonly Mock<IProjectWorkItemTypeRepo> _projectTypeRepoMock = new();
+    private readonly Mock<ISprintRepo> _sprintRepoMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly ProjectsService _sut;
 
@@ -24,7 +25,7 @@ public sealed class ProjectsServiceTests
         _unitOfWorkMock.Setup(u => u.RunInTransaction(It.IsAny<Func<Task<Result>>>(), It.IsAny<CancellationToken>()))
             .Returns((Func<Task<Result>> operation, CancellationToken _) => operation());
 
-        _sut = new ProjectsService(_projectRepoMock.Object, _projectTypeRepoMock.Object, _unitOfWorkMock.Object);
+        _sut = new ProjectsService(_projectRepoMock.Object, _projectTypeRepoMock.Object, _sprintRepoMock.Object, _unitOfWorkMock.Object);
     }
 
     private static ProjectEntity CreateEntity(Guid? id = null, string name = "Roadmap")

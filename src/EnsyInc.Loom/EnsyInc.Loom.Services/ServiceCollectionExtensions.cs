@@ -23,5 +23,8 @@ public static class ServiceCollectionExtensions
             .AddScoped<IWorkItemRelTypesService, WorkItemRelTypesService>()
             .AddScoped<IWorkItemLinksService, WorkItemLinksService>()
             .AddScoped<IWorkItemHistoryService, WorkItemHistoryService>()
-            .AddScoped<WorkItemHistoryWriter>();
+            .AddScoped<ISprintsService, SprintsService>()
+            .AddScoped<ISprintMembershipService, SprintMembershipService>()
+            .AddScoped<WorkItemHistoryWriter>()
+            .AddScoped<SprintMembershipWriter>();
 }

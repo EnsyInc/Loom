@@ -21,8 +21,10 @@ namespace EnsyInc.Loom.UnitTests.Services;
 // - Update/TransitionStatus/SetParent: the update failing after a successful existence pre-check
 //   (the row vanishes in between).
 // - SetParent: an ancestor vanishing mid-walk during the cycle check.
-// - SoftDeleteWorkItem: orphaning a child, or removing the item's links, failing after the item
-//   itself was deleted (so the transaction rolls the delete back).
+// - SoftDeleteWorkItem: orphaning a child, removing the item's links, or ending its sprint stint
+//   failing after the item itself was deleted (so the transaction rolls the delete back).
+// - SetSprint: opening the new sprint stint failing after the item was moved (so the transaction
+//   rolls the move back rather than leaving the item in a sprint with no membership row).
 // - A history write failing after the mutation succeeded, inside the same transaction (so the
 //   transaction rolls the mutation back rather than committing it unrecorded).
 public sealed class WorkItemsServiceTests
@@ -39,6 +41,8 @@ public sealed class WorkItemsServiceTests
     private readonly Mock<IUserRepo> _userRepoMock = new();
     private readonly Mock<IWorkItemRelRepo> _relRepoMock = new();
     private readonly Mock<IWorkItemRelTypeRepo> _relTypeRepoMock = new();
+    private readonly Mock<ISprintRepo> _sprintRepoMock = new();
+    private readonly Mock<ISprintWorkItemRepo> _sprintWorkItemRepoMock = new();
     private readonly Mock<IWorkItemRevisionRepo> _revisionRepoMock = new();
     private readonly Mock<IWorkItemRevisionChangeRepo> _revisionChangeRepoMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
@@ -57,6 +61,10 @@ public sealed class WorkItemsServiceTests
             .ReturnsAsync(Result.Ok(Enumerable.Empty<ProjectEntity>()));
         _relRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(Enumerable.Empty<WorkItemRelEntity>()));
+        _sprintRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<SprintEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<SprintEntity>()));
+        _sprintWorkItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<SprintWorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<SprintWorkItemEntity>()));
         _revisionRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemRevisionEntity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((WorkItemRevisionEntity e, CancellationToken _) => Result.Ok(e with { Id = Guid.NewGuid() }));
         _revisionChangeRepoMock.Setup(r => r.Insert(It.IsAny<IEnumerable<WorkItemRevisionChangeEntity>>(), It.IsAny<CancellationToken>()))
@@ -89,8 +97,10 @@ public sealed class WorkItemsServiceTests
             _userRepoMock.Object,
             _relRepoMock.Object,
             _relTypeRepoMock.Object,
+            _sprintRepoMock.Object,
             _unitOfWorkMock.Object,
-            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object));
+            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object),
+            new SprintMembershipWriter(_sprintWorkItemRepoMock.Object));
     }
 
     private static WorkItemEntity CreateWorkItemEntity(Guid? id = null, Guid? projectId = null, Guid? parentId = null)
@@ -317,6 +327,67 @@ public sealed class WorkItemsServiceTests
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SoftDeleteWorkItem_EndingSprintStintFails_ReturnsUnexpectedError()
+    {
+        var id = Guid.NewGuid();
+        var stint = new SprintWorkItemEntity { Id = Guid.NewGuid(), SprintId = Guid.NewGuid(), WorkItemId = id, JoinedAt = DateTime.UtcNow };
+        _workItemRepoMock.Setup(r => r.GetById(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(CreateWorkItemEntity(id)));
+        _workItemRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok());
+        _sprintWorkItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<SprintWorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok<IEnumerable<SprintWorkItemEntity>>([stint]));
+        _sprintWorkItemRepoMock.Setup(r => r.Update(stint.Id, It.IsAny<Action<EntityUpdates<SprintWorkItemEntity>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "Ending the stint must run inside the delete's transaction.");
+                return Result.FromError(new UpdateOperationFailedError());
+            });
+
+        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SetSprint_OpeningNewStintFails_ReturnsUnexpectedErrorWithMoveInsideTransaction()
+    {
+        var entity = CreateWorkItemEntity();
+        var sprint = new SprintEntity
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = entity.ProjectId,
+            Name = "Sprint 1",
+            StartDate = new DateOnly(2026, 1, 5),
+            EndDate = new DateOnly(2026, 1, 16),
+            State = SprintState.Planned,
+        };
+        _workItemRepoMock.Setup(r => r.GetById(entity.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(entity));
+        _sprintRepoMock.Setup(r => r.GetById(sprint.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(sprint));
+        _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "The item update must run inside the transaction.");
+                return Result.Ok();
+            });
+        _sprintWorkItemRepoMock.Setup(r => r.Insert(It.IsAny<SprintWorkItemEntity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "Opening the stint must run inside the item update's transaction.");
+                return Result.FromError<SprintWorkItemEntity>(new UniqueConstraintViolationError(new InvalidOperationException()));
+            });
+
+        var result = await _sut.SetSprint(entity.Id, sprint.Id, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+        _revisionRepoMock.Verify(r => r.Insert(It.IsAny<WorkItemRevisionEntity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

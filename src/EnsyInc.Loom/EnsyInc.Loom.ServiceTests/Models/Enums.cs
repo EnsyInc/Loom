@@ -41,4 +41,21 @@ public enum WorkItemRevisionProperty
     Parent = 5,
     Field = 6,
     Link = 7,
+    Sprint = 8,
+}
+
+public enum SprintState
+{
+    Planned = 0,
+    Active = 1,
+    Closed = 2,
+}
+
+public enum SprintExitReason
+{
+    Completed = 0,
+    CarriedOver = 1,
+    ReturnedToBacklog = 2,
+    Removed = 3,
+    ItemDeleted = 4,
 }

@@ -3,9 +3,9 @@
 Entity-relationship diagram of the core backend model, companion to
 [high-level-design.md](high-level-design.md). Implemented so far: `Project`,
 the `Tpl*` work item type templates and their links, `User`, `WorkItem`,
-`WorkItemField`, `WorkItemRelType`, `WorkItemRel`, `WorkItemRevision` and
-`WorkItemRevisionChange` (phases 0–5 of [work-breakdown.md](work-breakdown.md)).
-Sprints and saved queries are still design only.
+`WorkItemField`, `WorkItemRelType`, `WorkItemRel`, `WorkItemRevision`,
+`WorkItemRevisionChange`, `Sprint` and `SprintWorkItem` (phases 0–6 of
+[work-breakdown.md](work-breakdown.md)). Saved queries are still design only.
 
 Design choices worth calling out before the diagram:
 
@@ -120,6 +120,18 @@ erDiagram
         date startDate
         date endDate
         decimal capacity
+        string state "Planned|Active|Closed"
+        datetime startedAt
+        datetime closedAt
+    }
+    SprintWorkItem {
+        uuid id PK
+        uuid sprintId FK
+        uuid workItemId FK
+        datetime joinedAt
+        datetime leftAt
+        string exitReason "Completed|CarriedOver|ReturnedToBacklog|Removed|ItemDeleted"
+        uuid carriedOverFromSprintId FK
     }
     WorkItemRevision {
         uuid id PK
@@ -130,7 +142,7 @@ erDiagram
     WorkItemRevisionChange {
         uuid id PK
         uuid revisionId FK
-        string property "Title|Description|Points|AssignedTo|Status|Parent|Field|Link"
+        string property "Title|Description|Points|AssignedTo|Status|Parent|Field|Link|Sprint"
         uuid fieldId FK "Field changes only"
         uuid relTypeId FK "Link changes only"
         uuid oldRefId "referenced id, if any"
@@ -154,7 +166,9 @@ erDiagram
     StatusTransition }o--|| TplWorkItemStatus : "to"
 
     TplWorkItemStatus ||--o{ WorkItem : "status of"
-    Sprint |o--o{ WorkItem : includes
+    Sprint |o--o{ WorkItem : "current sprint of"
+    Sprint ||--o{ SprintWorkItem : "membership of"
+    WorkItem ||--o{ SprintWorkItem : "stints of"
     WorkItem |o--o{ WorkItem : "parent of"
     User |o--o{ WorkItem : "assigned to"
     User ||--o{ WorkItem : creates
@@ -251,6 +265,11 @@ express them, otherwise in the service layer.
   - A symmetric type (null `inverseName`) stores one canonical row, lower id
     as source, so `A relates-to B` and `B relates-to A` cannot both exist.
   - Deleting a work item removes the links on both of its ends.
+- `Sprint`:
+  - `(projectId, name)` is unique, and `endDate >= startDate`.
+  - At most one sprint per project has state `Active`.
+- `SprintWorkItem`: at most one open row (`leftAt` null) per work item, and
+  it is for the item's current `sprintId`.
 - `WorkItemRelType`: `name` is unique. It cannot be deleted while links use
   it, and it cannot switch between symmetric and directional (null ↔
   non-null `inverseName`) while links use it, since existing rows would no
@@ -292,12 +311,17 @@ express them, otherwise in the service layer.
   ("blocks" / "is blocked by").
 - **Readable item keys** are `{Project.key}-{WorkItem.number}`, e.g.
   `LOOM-123`.
-- **Sprints.** A work item holds its current sprint in `sprintId`; carrying
-  an item over to the next sprint updates that column. Past sprint
-  membership, and when items reached `Done`, come from the planned history
-  tables (see Open questions), which is what burndown and past-sprint
-  reports are built from. `Sprint.capacity` is in points and is set per
-  sprint, because availability changes from sprint to sprint.
+- **Sprints.** A work item holds its current sprint in `sprintId` (fast
+  board and backlog queries). Every stint of an item in a sprint is also a
+  `SprintWorkItem` row: when it joined, when and why it left, and, for a
+  row opened by carryover, the sprint it was carried over from. So an item
+  can have been in many sprints, and "was this carried over from the last
+  sprint?" is a direct lookup. At most one row per item is open
+  (`leftAt` null). Completed items keep their `sprintId` pointing at the
+  sprint they finished in. Sprint moves are also logged as `Sprint` history
+  changes, and burndown reads status and points over time from history.
+  `Sprint.capacity` is in points and is set per sprint, because
+  availability changes from sprint to sprint.
 - **`WorkItem` is incomplete by design.** More built-in fields will be added
   as they are implemented.
 
@@ -346,6 +370,19 @@ express them, otherwise in the service layer.
 4. **Sprint state and overlap.** Is a sprint's state (planned / active /
    closed) derived from its dates or stored explicitly? Can two sprints in
    the same project overlap?
+
+   *Decided 2026-12-04 (phase 6):*
+   - **Stored**, changed only by `POST /sprints/{id}/start` (Planned →
+     Active) and `POST /sprints/{id}/close` (Active → Closed).
+   - **At most one Active sprint per project** (filtered unique index).
+     Planned sprints may overlap.
+   - **Closing** carries unfinished items (status category not `Done`) over
+     to the next sprint — the project's Planned sprint with the earliest
+     start date — or back to the backlog if there is none, in one
+     transaction. Done items stay with the closed sprint.
+   - A Closed sprint can't be edited, deleted or moved into. A sprint can't
+     be deleted while items are currently in it.
+   - Burndown is computed per UTC day.
 5. **Relationship pair rules.** Should a relationship type be restricted to
    certain pairs of work item types (e.g. only a Bug can block a Story)?
    *Decided 2026-12-04 (phase 4): no — any pair of items may use any

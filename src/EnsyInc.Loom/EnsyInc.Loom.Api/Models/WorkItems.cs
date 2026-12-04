@@ -66,6 +66,12 @@ public sealed record TransitionWorkItemStatusRequest(
 public sealed record SetWorkItemParentRequest(
     Guid? ParentId);
 
+/// <summary>Fields for moving a work item into a sprint or back to the backlog.</summary>
+/// <param name="SprintId">The sprint to move to, or null for the backlog. Must be a planned or active sprint of the item's project.</param>
+[PublicAPI]
+public sealed record SetWorkItemSprintRequest(
+    Guid? SprintId);
+
 /// <summary>A single work item.</summary>
 /// <param name="Id">The item's unique identifier.</param>
 /// <param name="Key">The item's readable key (e.g. "LOOM-123").</param>
@@ -74,6 +80,7 @@ public sealed record SetWorkItemParentRequest(
 /// <param name="StatusId">The item's current status.</param>
 /// <param name="ParentId">The item's parent, if any.</param>
 /// <param name="AssignedToId">The item's assignee, if any.</param>
+/// <param name="SprintId">The sprint the item is currently in, or null when it is in the backlog. A done item stays attached to the sprint it was completed in after that sprint closes.</param>
 /// <param name="CreatedById">The user who created the item.</param>
 /// <param name="Number">The item's number within its project.</param>
 /// <param name="Title">The item's title.</param>
@@ -90,6 +97,7 @@ public sealed record GetWorkItemResponse(
     Guid StatusId,
     Guid? ParentId,
     Guid? AssignedToId,
+    Guid? SprintId,
     Guid CreatedById,
     int Number,
     string Title,

@@ -20,6 +20,7 @@ internal static class WorkItemMapper
                 StatusId: coreModel.StatusId,
                 ParentId: coreModel.ParentId,
                 AssignedToId: coreModel.AssignedToId,
+                SprintId: coreModel.SprintId,
                 CreatedById: coreModel.CreatedById,
                 Number: coreModel.Number,
                 Title: coreModel.Title,

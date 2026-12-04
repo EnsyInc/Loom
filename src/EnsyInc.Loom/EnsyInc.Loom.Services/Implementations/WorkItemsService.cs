@@ -23,16 +23,20 @@ internal sealed class WorkItemsService(
     IUserRepo userRepo,
     IWorkItemRelRepo relRepo,
     IWorkItemRelTypeRepo relTypeRepo,
+    ISprintRepo sprintRepo,
     IUnitOfWork unitOfWork,
-    WorkItemHistoryWriter historyWriter) : IWorkItemsService
+    WorkItemHistoryWriter historyWriter,
+    SprintMembershipWriter membershipWriter) : IWorkItemsService
 {
-    public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, Guid? sprintId, bool? backlog, CancellationToken ct)
     {
         var items = await workItemRepo.GetManyByExpression(w =>
             (projectId == null || w.ProjectId == projectId) &&
             (statusId == null || w.StatusId == statusId) &&
             (assignedToId == null || w.AssignedToId == assignedToId) &&
-            (typeId == null || w.TypeId == typeId), ct);
+            (typeId == null || w.TypeId == typeId) &&
+            (sprintId == null || w.SprintId == sprintId) &&
+            (backlog == null || (backlog == true ? w.SprintId == null : w.SprintId != null)), ct);
 
         if (items.HasError)
         {
@@ -367,6 +371,90 @@ internal sealed class WorkItemsService(
         return await ApplyParentUpdate(existing.Data, parentResult.Data, actorId, ct);
     }
 
+    public async Task<Result<WorkItem>> SetSprint(Guid id, Guid? sprintId, Guid actorId, CancellationToken ct)
+    {
+        var existing = await GetWorkItem(id, ct);
+        if (existing.HasError)
+        {
+            return Result.FromError<WorkItem>(existing.Error);
+        }
+
+        if (sprintId is not null)
+        {
+            var sprintResult = await sprintRepo.GetById(sprintId.Value, ct);
+            if (sprintResult.HasError)
+            {
+                return sprintResult.Error switch
+                {
+                    EntityNotFoundError<SprintEntity> => Result.FromError<WorkItem>(new SprintNotFoundError()),
+                    _ => Result.FromError<WorkItem>(new UnexpectedError()),
+                };
+            }
+
+            if (sprintResult.Data.ProjectId != existing.Data.ProjectId)
+            {
+                return Result.FromError<WorkItem>(new SprintNotInProjectError());
+            }
+
+            if (sprintResult.Data.State == SprintState.Closed)
+            {
+                return Result.FromError<WorkItem>(new SprintClosedError());
+            }
+        }
+
+        // Already there: nothing to move, and nothing to record.
+        var oldSprintId = existing.Data.SprintId;
+        if (oldSprintId == sprintId)
+        {
+            return Result.Ok(existing.Data);
+        }
+
+        var sprintNames = await LoadSprintNames([oldSprintId, sprintId], ct);
+        if (sprintNames.HasError)
+        {
+            return Result.FromError<WorkItem>(sprintNames.Error);
+        }
+
+        var change = new RevisionChange(
+            WorkItemRevisionProperty.Sprint,
+            oldSprintId,
+            RevisionSnapshots.Lookup(sprintNames.Data, oldSprintId),
+            sprintId,
+            RevisionSnapshots.Lookup(sprintNames.Data, sprintId));
+
+        var now = DateTime.UtcNow;
+
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            var updateResult = await workItemRepo.Update(id, updates => updates.AddUpdate(w => w.SprintId, _ => sprintId), ct);
+            if (updateResult.HasError)
+            {
+                return MapItemUpdateError(updateResult.Error);
+            }
+
+            var closeResult = await membershipWriter.CloseOpenStint(id, now, SprintExitReason.Removed, ct);
+            if (closeResult.HasError)
+            {
+                return closeResult;
+            }
+
+            if (sprintId is not null)
+            {
+                var openResult = await membershipWriter.OpenStint(sprintId.Value, id, now, null, ct);
+                if (openResult.HasError)
+                {
+                    return openResult;
+                }
+            }
+
+            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, [change], ct);
+        }, ct);
+
+        return transactionResult.HasError
+            ? Result.FromError<WorkItem>(transactionResult.Error)
+            : Result.Ok(existing.Data with { SprintId = sprintId, UpdatedAt = now });
+    }
+
     public async Task<Result> SoftDeleteWorkItem(Guid id, Guid actorId, CancellationToken ct)
     {
         // Read up front for its "KEY-N" snapshot, which orphaned children and linked items record.
@@ -403,6 +491,13 @@ internal sealed class WorkItemsService(
             if (deletedRecord.HasError)
             {
                 return deletedRecord;
+            }
+
+            // Ends the item's stint in its current sprint, if any. Its sprint id stays as it was.
+            var stintResult = await membershipWriter.CloseOpenStint(id, DateTime.UtcNow, SprintExitReason.ItemDeleted, ct);
+            if (stintResult.HasError)
+            {
+                return stintResult;
             }
 
             // Direct children are orphaned (parentId cleared) rather than blocked or cascade-deleted.
@@ -690,6 +785,21 @@ internal sealed class WorkItemsService(
         return statuses.HasError
             ? Result.FromError<IReadOnlyDictionary<Guid, string>>(new UnexpectedError())
             : Result.Ok<IReadOnlyDictionary<Guid, string>>(statuses.Data.ToDictionary(s => s.Id, s => s.Name));
+    }
+
+    private async Task<Result<IReadOnlyDictionary<Guid, string>>> LoadSprintNames(IEnumerable<Guid?> sprintIds, CancellationToken ct)
+    {
+        var ids = sprintIds.OfType<Guid>().ToHashSet();
+        if (ids.Count == 0)
+        {
+            return Result.Ok<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
+        }
+
+        var sprints = await sprintRepo.GetManyByExpression(s => ids.Contains(s.Id), ct);
+
+        return sprints.HasError
+            ? Result.FromError<IReadOnlyDictionary<Guid, string>>(new UnexpectedError())
+            : Result.Ok<IReadOnlyDictionary<Guid, string>>(sprints.Data.ToDictionary(s => s.Id, s => s.Name));
     }
 
     /// <summary>An item update that matched no row means the item vanished after its existence pre-check.</summary>

@@ -101,6 +101,124 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.ToTable("ProjectWorkItemTypes");
                 });
 
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.SprintEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWSEQUENTIALID()");
+
+                    b.Property<decimal?>("Capacity")
+                        .HasPrecision(5, 1)
+                        .HasColumnType("decimal(5,1)");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .ValueGeneratedOnUpdate()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Sprints_ProjectId_Active")
+                        .HasFilter("[State] = N'Active' AND [DeletedAt] IS NULL");
+
+                    b.HasIndex("ProjectId", "Name")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL");
+
+                    b.ToTable("Sprints", t =>
+                        {
+                            t.HasCheckConstraint("CK_Sprint_EndNotBeforeStart", "[EndDate] >= [StartDate]");
+                        });
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.SprintWorkItemEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWSEQUENTIALID()");
+
+                    b.Property<Guid?>("CarriedOverFromSprintId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExitReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("JoinedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LeftAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SprintId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .ValueGeneratedOnUpdate()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<Guid>("WorkItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CarriedOverFromSprintId");
+
+                    b.HasIndex("SprintId");
+
+                    b.HasIndex("WorkItemId")
+                        .IsUnique()
+                        .HasFilter("[LeftAt] IS NULL AND [DeletedAt] IS NULL");
+
+                    b.ToTable("SprintWorkItems");
+                });
+
             modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.StatusTransitionEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -412,6 +530,9 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("SprintId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("StatusId")
                         .HasColumnType("uniqueidentifier");
 
@@ -435,6 +556,8 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.HasIndex("CreatedById");
 
                     b.HasIndex("ParentId");
+
+                    b.HasIndex("SprintId");
 
                     b.HasIndex("StatusId");
 
@@ -752,6 +875,35 @@ namespace EnsyInc.Loom.Migrations.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.SprintEntity", b =>
+                {
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.ProjectEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.SprintWorkItemEntity", b =>
+                {
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.SprintEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CarriedOverFromSprintId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.SprintEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SprintId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.WorkItemEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.StatusTransitionEntity", b =>
                 {
                     b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemStatusEntity", null)
@@ -822,6 +974,11 @@ namespace EnsyInc.Loom.Migrations.Migrations
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.SprintEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SprintId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemStatusEntity", null)
                         .WithMany()
