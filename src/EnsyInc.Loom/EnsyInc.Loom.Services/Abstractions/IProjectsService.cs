@@ -24,6 +24,6 @@ public interface IProjectsService
     /// <summary>Renames a project. Needs the project's Admin role.</summary>
     public Task<Result<Project>> UpdateProject(Caller caller, Guid id, string name, CancellationToken ct);
 
-    /// <summary>Deletes a project. Needs the project's Admin role. Idempotent: a project that doesn't exist is already deleted.</summary>
+    /// <summary>Deletes a project. Needs the project's Admin role. Idempotent: a project that doesn't exist, or that the caller can't see, is (to them) already deleted.</summary>
     public Task<Result> SoftDeleteProject(Caller caller, Guid id, CancellationToken ct);
 }

@@ -195,10 +195,16 @@ internal sealed class WorkItemFieldsService(
             return workItemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
-        var access = await projectAccess.RequireContribute(caller, workItemResult.Data.ProjectId, ct, new WorkItemNotFoundError());
+        // Likewise an item in a project the caller can't see, which to them doesn't exist.
+        var access = await projectAccess.RequireForDelete(caller, workItemResult.Data.ProjectId, ProjectRole.Contributor, ct);
         if (access.HasError)
         {
-            return access;
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
         }
 
         var existing = await fieldValueRepo.GetByExpression(f => f.WorkItemId == workItemId && f.FieldId == fieldId && f.ValueOptionId == optionId, ct);

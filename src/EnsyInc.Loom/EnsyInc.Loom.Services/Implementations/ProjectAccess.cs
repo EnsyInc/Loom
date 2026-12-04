@@ -66,6 +66,36 @@ internal sealed class ProjectAccess(IProjectMemberRepo memberRepo)
     }
 
     /// <summary>
+    /// The check for an idempotent delete, where deleting something that isn't there succeeds: see <see cref="CheckDelete"/>.
+    /// </summary>
+    public async Task<Result<bool>> RequireForDelete(Caller caller, Guid projectId, ProjectRole required, CancellationToken ct)
+    {
+        var role = await GetEffectiveRole(caller, projectId, ct);
+
+        return role.HasError
+            ? Result.FromError<bool>(role.Error)
+            : CheckDelete(role.Data, required);
+    }
+
+    /// <summary>
+    /// The role → action rule for an idempotent delete: true (go ahead) for a role at least <paramref name="required"/>;
+    /// <see cref="ForbiddenError"/> for a lower role; and false (do nothing, report success) when the caller isn't a
+    /// member. To someone who can't see the project its contents don't exist, and deleting what doesn't exist succeeds,
+    /// so they get the same answer as for a missing target and its existence isn't leaked.
+    /// </summary>
+    public static Result<bool> CheckDelete(ProjectRole? role, ProjectRole required)
+    {
+        if (role is null)
+        {
+            return Result.Ok(false);
+        }
+
+        return role.Value >= required
+            ? Result.Ok(true)
+            : Result.FromError<bool>(new ForbiddenError());
+    }
+
+    /// <summary>
     /// Which projects the caller can see: every project for a site admin (<see cref="ProjectVisibility.IsUnrestricted"/>),
     /// otherwise the ones they are a member of. For filtering lists and queries.
     /// </summary>

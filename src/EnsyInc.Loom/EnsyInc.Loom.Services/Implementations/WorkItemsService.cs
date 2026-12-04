@@ -454,10 +454,16 @@ internal sealed class WorkItemsService(
             return itemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
-        var access = await projectAccess.RequireContribute(caller, itemResult.Data.ProjectId, ct, new WorkItemNotFoundError());
+        // An item in a project the caller can't see is, to them, already gone too.
+        var access = await projectAccess.RequireForDelete(caller, itemResult.Data.ProjectId, ProjectRole.Contributor, ct);
         if (access.HasError)
         {
-            return access;
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
         }
 
         var itemKeys = await RevisionSnapshots.LoadItemKeys([itemResult.Data], projectRepo, ct);

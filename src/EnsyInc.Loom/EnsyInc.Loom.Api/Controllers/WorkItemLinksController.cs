@@ -101,14 +101,15 @@ public sealed class WorkItemLinksController(
 
     /// <summary>
     /// Removes a link this work item is on either end of. Needs the Contributor role on this item's project.
-    /// Idempotent: removing a link that doesn't exist (or isn't this item's) still succeeds.
+    /// Idempotent: removing a link that doesn't exist (or isn't this item's) still succeeds, and so does removing one
+    /// from an item in a project the signed-in user can't see, which is left as it is.
     /// </summary>
     /// <param name="workItemId">The item's id.</param>
     /// <param name="linkId">The link's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The link is removed (or was already gone).</response>
+    /// <response code="204">The link is removed (or was already gone, or the item isn't visible to the signed-in user).</response>
     /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
-    /// <response code="404">The item is in a project the signed-in user can't see, or the signed-in user has no matching profile.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{linkId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -128,7 +129,6 @@ public sealed class WorkItemLinksController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             _ => throw new UnhandledResultErrorException(),
         };

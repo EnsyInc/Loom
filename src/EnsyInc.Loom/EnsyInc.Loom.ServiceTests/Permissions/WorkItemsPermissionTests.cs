@@ -70,8 +70,19 @@ public sealed class WorkItemsPermissionTests(ApiFixture fixture) : PermissionsAp
         => await AssertContributorOnly(s => (HttpMethod.Put, $"/work-items/{s.Item.Id}/sprint", new SetWorkItemSprintRequest(null)), HttpStatusCode.OK);
 
     [Fact]
-    public async Task DeleteWorkItem_ByRole_ContributorsOnly()
-        => await AssertContributorOnly(s => (HttpMethod.Delete, $"/work-items/{s.Item.Id}", null), HttpStatusCode.NoContent);
+    public async Task DeleteWorkItem_ByRole_ContributorsOnlyAndNoOpForOutsiders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var s = await CreateScenario(ct);
+        var url = $"/work-items/{s.Item.Id}";
+
+        // Not visible is not found, and deleting what isn't there succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, url, null, s.Outsider.Token, ct), HttpStatusCode.NoContent, ct);
+        await AssertStatus(await Send(HttpMethod.Get, url, null, s.Viewer.Token, ct), HttpStatusCode.OK, ct);
+        await AssertForbidden(await Send(HttpMethod.Delete, url, null, s.Viewer.Token, ct), ct);
+        await AssertStatus(await Send(HttpMethod.Delete, url, null, s.Contributor.Token, ct), HttpStatusCode.NoContent, ct);
+        await AssertStatus(await Send(HttpMethod.Get, url, null, s.Viewer.Token, ct), HttpStatusCode.NotFound, ct);
+    }
 
     [Fact]
     public async Task SetParent_ParentInAnotherProject_NotFoundUnlessVisible()

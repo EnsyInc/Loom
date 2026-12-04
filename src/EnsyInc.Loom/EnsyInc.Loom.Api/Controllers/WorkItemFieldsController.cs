@@ -170,15 +170,19 @@ public sealed class WorkItemFieldsController(
         };
     }
 
-    /// <summary>Deselects an option on a MultiOption field. Idempotent: removing an option that isn't selected still succeeds.</summary>
+    /// <summary>
+    /// Deselects an option on a MultiOption field. Idempotent: removing an option that isn't selected (or from an item
+    /// that doesn't exist) still succeeds, and so does removing one from an item in a project the signed-in user can't
+    /// see, which is left as it is.
+    /// </summary>
     /// <param name="workItemId">The item's id.</param>
     /// <param name="fieldId">The field's id.</param>
     /// <param name="optionId">The option to deselect.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The option is deselected (or already was).</response>
+    /// <response code="204">The option is deselected (or already was, or the item isn't visible to the signed-in user).</response>
     /// <response code="400">The field is required and this is its last selected option.</response>
     /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
-    /// <response code="404">The item is in a project the signed-in user can't see, or the signed-in user has no matching profile.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}/options/{optionId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -199,7 +203,6 @@ public sealed class WorkItemFieldsController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: RequiredFieldCannotBeClearedError e } => BadRequest(ErrorResponses.RequiredFieldCannotBeClearedError(e.FieldId)),
             _ => throw new UnhandledResultErrorException(),

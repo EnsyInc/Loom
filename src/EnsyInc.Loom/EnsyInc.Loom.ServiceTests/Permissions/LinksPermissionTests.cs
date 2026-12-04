@@ -39,7 +39,9 @@ public sealed class LinksPermissionTests(ApiFixture fixture) : PermissionsApiTes
         var link = await CreateLinkAs(s.Contributor.Token, s.Item.Id, request, ct);
 
         var linkUrl = $"{url}/{link.Id}";
-        await AssertError(await Send(HttpMethod.Delete, linkUrl, null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "WorkItemNotFound", ct);
+        // Not visible is not found, and deleting what isn't there succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, linkUrl, null, s.Outsider.Token, ct), HttpStatusCode.NoContent, ct);
+        Assert.Equal([link.Id], (await GetLinks(s.Item.Id, ct)).Select(l => l.Id));
         await AssertForbidden(await Send(HttpMethod.Delete, linkUrl, null, s.Viewer.Token, ct), ct);
         await AssertStatus(await Send(HttpMethod.Delete, linkUrl, null, s.Contributor.Token, ct), HttpStatusCode.NoContent, ct);
         Assert.Empty(await GetLinks(s.Item.Id, ct));

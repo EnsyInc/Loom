@@ -307,14 +307,15 @@ public sealed class WorkItemsController(
 
     /// <summary>
     /// Deletes a work item. Idempotent: deleting an item that doesn't exist (or was already
-    /// deleted) still succeeds. Direct children are orphaned (their parent is cleared) rather than
+    /// deleted) still succeeds, and so does deleting one in a project the signed-in user can't see,
+    /// which is left as it is. Direct children are orphaned (their parent is cleared) rather than
     /// deleted or blocking this call.
     /// </summary>
     /// <param name="id">The item's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The item is deleted (or was already gone).</response>
+    /// <response code="204">The item is deleted (or was already gone, or isn't visible to the signed-in user).</response>
     /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
-    /// <response code="404">The item is in a project the signed-in user can't see, or the signed-in user has no matching profile.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -334,7 +335,6 @@ public sealed class WorkItemsController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             _ => throw new UnhandledResultErrorException(),
         };

@@ -75,6 +75,34 @@ public sealed class ProjectAccessTests
 
     [Theory]
     [MemberData(nameof(RoleMatrix))]
+    public void CheckDelete_Member_ProceedsIfRoleAtLeastRequiredElseForbidden(ProjectRole role, ProjectRole required, bool allowed)
+    {
+        var result = ProjectAccess.CheckDelete(role, required);
+
+        if (allowed)
+        {
+            Assert.True(result.Data);
+        }
+        else
+        {
+            Assert.IsType<ForbiddenError>(result.Error);
+        }
+    }
+
+    [Theory]
+    [InlineData(ProjectRole.Viewer)]
+    [InlineData(ProjectRole.Contributor)]
+    [InlineData(ProjectRole.Admin)]
+    public void CheckDelete_NonMember_SucceedsWithoutProceeding(ProjectRole required)
+    {
+        var result = ProjectAccess.CheckDelete(null, required);
+
+        Assert.False(result.HasError);
+        Assert.False(result.Data);
+    }
+
+    [Theory]
+    [MemberData(nameof(RoleMatrix))]
     public async Task Require_Member_UsesTheirMembershipRole(ProjectRole role, ProjectRole required, bool allowed)
     {
         var caller = new Caller(Guid.NewGuid(), IsSiteAdmin: false);

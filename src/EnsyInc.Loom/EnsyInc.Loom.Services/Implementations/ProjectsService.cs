@@ -121,13 +121,16 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
             return existing.Error is EntityNotFoundError<ProjectEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
-        var access = await projectAccess.RequireAdmin(caller, id, ct);
+        // A project the caller can't see is, to them, already gone too.
+        var access = await projectAccess.RequireForDelete(caller, id, ProjectRole.Admin, ct);
         if (access.HasError)
         {
-            return access;
+            return Result.FromError(access.Error);
         }
 
-        return await DeleteProjectAndDependents(id, ct);
+        return access.Data
+            ? await DeleteProjectAndDependents(id, ct)
+            : Result.Ok();
     }
 
     private Task<Result> DeleteProjectAndDependents(Guid id, CancellationToken ct)

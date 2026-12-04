@@ -54,7 +54,10 @@ public sealed class FieldValuesPermissionTests(ApiFixture fixture) : Permissions
         await AssertForbidden(await Send(HttpMethod.Put, url, null, s.Viewer.Token, ct), ct);
         await AssertStatus(await Send(HttpMethod.Put, url, null, s.Contributor.Token, ct), HttpStatusCode.OK, ct);
 
-        await AssertError(await Send(HttpMethod.Delete, url, null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "WorkItemNotFound", ct);
+        // Not visible is not found, and deselecting from an item that isn't there succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, url, null, s.Outsider.Token, ct), HttpStatusCode.NoContent, ct);
+        var stillSelected = await ReadAs<GetWorkItemFieldValuesResponse>(await Send(HttpMethod.Get, $"/work-items/{s.Item.Id}/fields", null, s.Viewer.Token, ct), ct);
+        Assert.Single(stillSelected.FieldValues);
         await AssertForbidden(await Send(HttpMethod.Delete, url, null, s.Viewer.Token, ct), ct);
         await AssertStatus(await Send(HttpMethod.Delete, url, null, s.Contributor.Token, ct), HttpStatusCode.NoContent, ct);
 

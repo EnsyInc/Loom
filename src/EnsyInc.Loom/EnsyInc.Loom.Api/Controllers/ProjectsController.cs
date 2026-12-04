@@ -145,12 +145,15 @@ public sealed class ProjectsController(
         };
     }
 
-    /// <summary>Deletes a project. Project Admins only. Idempotent: deleting a project that doesn't exist still succeeds.</summary>
+    /// <summary>
+    /// Deletes a project. Project Admins only. Idempotent: deleting a project that doesn't exist still succeeds, and
+    /// so does deleting one the signed-in user can't see, which is left as it is.
+    /// </summary>
     /// <param name="id">The project's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The project is deleted (or was already gone).</response>
+    /// <response code="204">The project is deleted (or was already gone, or isn't visible to the signed-in user).</response>
     /// <response code="403">The signed-in user is a member of the project but not an Admin.</response>
-    /// <response code="404">The signed-in user can't see the project.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -170,7 +173,6 @@ public sealed class ProjectsController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             _ => throw new UnhandledResultErrorException(),
         };

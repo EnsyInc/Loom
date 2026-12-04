@@ -60,7 +60,8 @@ public sealed class ProjectsPermissionTests(ApiFixture fixture) : PermissionsApi
         var s = await CreateScenario(ct);
         var url = $"/projects/{s.Project.Id}";
 
-        await AssertError(await Send(HttpMethod.Delete, url, null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "ProjectNotFound", ct);
+        // Not visible is not found, and deleting what isn't there succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, url, null, s.Outsider.Token, ct), HttpStatusCode.NoContent, ct);
         await AssertForbidden(await Send(HttpMethod.Delete, url, null, s.Viewer.Token, ct), ct);
         await AssertForbidden(await Send(HttpMethod.Delete, url, null, s.Contributor.Token, ct), ct);
         await AssertStatus(await Fixture.Client.GetAsync(url, ct), HttpStatusCode.OK, ct);
