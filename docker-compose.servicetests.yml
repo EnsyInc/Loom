@@ -1,0 +1,12 @@
+# Override for running ServiceTests against the containerized Api:
+#   docker compose -f docker-compose.yml -f docker-compose.servicetests.yml up --build -d
+# Points the Api at the mock Entra issuer the ServiceTests process hosts on the host machine's port 5998.
+services:
+  api:
+    environment:
+      Entra__TenantId: "servicetests-placeholder-tenant-id"
+      Entra__Audience: "loom-service-tests"
+      Entra__Authority: "http://host.docker.internal:5998/testing-auth"
+    extra_hosts:
+      # Built in on Docker Desktop; needed on Linux engines.
+      - "host.docker.internal:host-gateway"
