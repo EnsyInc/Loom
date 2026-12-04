@@ -6,6 +6,8 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse ProjectNotFoundError = new("ProjectNotFound", "The requested project was not found.", []);
 
+    public static readonly ErrorResponse LastProjectAdminError = new("LastProjectAdmin", "The project's last Admin cannot be removed or demoted.", []);
+
     public static readonly ErrorResponse TplWorkItemStatusNotFoundError = new("TplWorkItemStatusNotFound", "The requested status was not found.", []);
 
     public static readonly ErrorResponse TplWorkItemStatusInUseError = new("TplWorkItemStatusInUse", "The status is used by at least one work item type and cannot be deleted.", []);

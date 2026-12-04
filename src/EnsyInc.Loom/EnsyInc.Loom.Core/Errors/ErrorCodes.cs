@@ -16,6 +16,12 @@ public static class ErrorCodes
 
     #endregion
 
+    #region ProjectMembers
+
+    public const string LastProjectAdminError = "[LastProjectAdminError]";
+
+    #endregion
+
     #region TplWorkItemStatuses
 
     public const string TplWorkItemStatusNotFoundError = "[TplWorkItemStatusNotFoundError]";
