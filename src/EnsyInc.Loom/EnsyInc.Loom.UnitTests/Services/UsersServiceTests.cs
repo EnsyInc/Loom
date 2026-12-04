@@ -23,6 +23,7 @@ public sealed class UsersServiceTests
 {
     private readonly Mock<IUserRepo> _userRepoMock = new();
     private readonly Mock<ISavedQueryRepo> _savedQueryRepoMock = new();
+    private readonly Mock<IProjectMemberRepo> _memberRepoMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly UsersService _sut;
 
@@ -44,7 +45,7 @@ public sealed class UsersServiceTests
                 }
             });
 
-        _sut = new UsersService(_userRepoMock.Object, _savedQueryRepoMock.Object, _unitOfWorkMock.Object);
+        _sut = new UsersService(_userRepoMock.Object, _savedQueryRepoMock.Object, _memberRepoMock.Object, _unitOfWorkMock.Object);
     }
 
     private static UserEntity CreateEntity(Guid? id = null, string entraObjectId = "entra-object-id")
@@ -105,6 +106,28 @@ public sealed class UsersServiceTests
             .ReturnsAsync(() =>
             {
                 Assert.True(_inTransaction, "Deleting the user's saved queries must run inside the user delete's transaction.");
+                return Result.FromError<int>(new UnexpectedError());
+            });
+
+        var result = await _sut.SoftDeleteUser(id, CancellationToken.None);
+
+        // Returned as an error from RunInTransaction, which rolls the user's delete back.
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SoftDeleteUser_MembershipsDeleteFails_ReturnsUnexpectedErrorFromTransaction()
+    {
+        var id = Guid.NewGuid();
+        _userRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok());
+        _savedQueryRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<SavedQueryEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError<int>(new BulkDeleteOperationFailedError()));
+        _memberRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<ProjectMemberEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "Deleting the user's memberships must run inside the user delete's transaction.");
                 return Result.FromError<int>(new UnexpectedError());
             });
 

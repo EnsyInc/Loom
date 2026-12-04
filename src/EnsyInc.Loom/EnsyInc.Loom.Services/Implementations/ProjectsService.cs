@@ -10,7 +10,7 @@ using EnsyNet.DataAccess.Abstractions.Errors;
 
 namespace EnsyInc.Loom.Services.Implementations;
 
-internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, ISavedQueryRepo savedQueryRepo, IUnitOfWork unitOfWork) : IProjectsService
+internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, ISavedQueryRepo savedQueryRepo, IProjectMemberRepo memberRepo, IUnitOfWork unitOfWork) : IProjectsService
 {
     public async Task<Result<IEnumerable<Project>>> ListProjects(CancellationToken ct)
     {
@@ -36,20 +36,46 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<Project>> CreateProject(Project project, CancellationToken ct)
+    public async Task<Result<Project>> CreateProject(Caller caller, Project project, CancellationToken ct)
     {
-        var result = await projectRepo.Insert(project.ToEntityModel(), ct);
+        ProjectEntity? created = null;
 
-        if (result.HasError)
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
         {
-            return result.Error switch
+            var result = await projectRepo.Insert(project.ToEntityModel(), ct);
+
+            if (result.HasError)
+            {
+                return result.Error switch
+                {
+                    // Passed out as-is so the duplicate key is looked up after the rollback.
+                    UniqueConstraintViolationError => Result.FromError(result.Error),
+                    _ => Result.FromError(new UnexpectedError()),
+                };
+            }
+
+            // The creator becomes the project's first Admin.
+            var creator = new ProjectMember { ProjectId = result.Data.Id, UserId = caller.UserId, Role = ProjectRole.Admin };
+            var memberResult = await memberRepo.Insert(creator.ToEntityModel(), ct);
+            if (memberResult.HasError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
+
+            created = result.Data;
+            return Result.Ok();
+        }, ct);
+
+        if (transactionResult.HasError)
+        {
+            return transactionResult.Error switch
             {
                 UniqueConstraintViolationError => await BuildKeyAlreadyExistsError(project.Key, ct),
                 _ => Result.FromError<Project>(new UnexpectedError()),
             };
         }
 
-        return Result.Ok(result.Data.ToCoreModel());
+        return Result.Ok(created!.ToCoreModel());
     }
 
     public async Task<Result<Project>> UpdateProject(Guid id, string name, CancellationToken ct)
@@ -105,8 +131,15 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
 
             // So do the saved queries tied to it (anyone's). Zero matches is fine.
             var savedQueriesResult = await savedQueryRepo.SoftDelete(q => q.ProjectId == id, ct);
+            if (savedQueriesResult.HasError && savedQueriesResult.Error is not BulkDeleteOperationFailedError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
 
-            return savedQueriesResult.HasError && savedQueriesResult.Error is not BulkDeleteOperationFailedError
+            // And its memberships. Zero matches (a project nobody was ever added to) is fine.
+            var membersResult = await memberRepo.SoftDelete(m => m.ProjectId == id, ct);
+
+            return membersResult.HasError && membersResult.Error is not BulkDeleteOperationFailedError
                 ? Result.FromError(new UnexpectedError())
                 : Result.Ok();
         }, ct);

@@ -1,3 +1,4 @@
+using EnsyInc.Loom.Api.Auth;
 using EnsyInc.Loom.Api.Exceptions;
 using EnsyInc.Loom.Api.Models;
 using EnsyInc.Loom.Api.Models.Mappers;
@@ -18,6 +19,7 @@ namespace EnsyInc.Loom.Api.Controllers;
 [Produces("application/json")]
 public sealed class ProjectsController(
     IProjectsService projectsService,
+    ICurrentUserResolver currentUserResolver,
     IValidator<CreateProjectRequest> createProjectValidator,
     IValidator<UpdateProjectRequest> updateProjectValidator)
     : ControllerBase
@@ -62,7 +64,7 @@ public sealed class ProjectsController(
         };
     }
 
-    /// <summary>Creates a new project.</summary>
+    /// <summary>Creates a new project. The signed-in user becomes its Admin member.</summary>
     /// <param name="request">The project to create.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="201">The project was created. The response body and <c>Location</c> header describe the new project.</response>
@@ -78,8 +80,14 @@ public sealed class ProjectsController(
     {
         await createProjectValidator.ValidateAndThrowAsync(request, ct);
 
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
         var project = request.ToCoreModel();
-        var result = await projectsService.CreateProject(project, ct);
+        var result = await projectsService.CreateProject(caller.Data, project, ct);
 
         return result switch
         {
