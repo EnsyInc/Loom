@@ -37,6 +37,10 @@ public sealed class LoomDbContext : DbContext
 
     public DbSet<WorkItemRevisionChangeEntity> WorkItemRevisionChanges { get; init; }
 
+    public DbSet<SprintEntity> Sprints { get; init; }
+
+    public DbSet<SprintWorkItemEntity> SprintWorkItems { get; init; }
+
     public LoomDbContext(DbContextOptions<LoomDbContext> options) : base(options)
     {
         ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
@@ -61,5 +65,7 @@ public sealed class LoomDbContext : DbContext
         modelBuilder.Entity<WorkItemRelEntity>().Configure();
         modelBuilder.Entity<WorkItemRevisionEntity>().Configure();
         modelBuilder.Entity<WorkItemRevisionChangeEntity>().Configure();
+        modelBuilder.Entity<SprintEntity>().Configure();
+        modelBuilder.Entity<SprintWorkItemEntity>().Configure();
     }
 }

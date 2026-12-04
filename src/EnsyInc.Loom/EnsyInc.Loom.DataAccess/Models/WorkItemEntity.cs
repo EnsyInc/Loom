@@ -14,6 +14,8 @@ public sealed record WorkItemEntity : DbEntity
 
     public Guid? AssignedToId { get; init; }
 
+    public Guid? SprintId { get; init; }
+
     public required Guid CreatedById { get; init; }
 
     public required int Number { get; init; }

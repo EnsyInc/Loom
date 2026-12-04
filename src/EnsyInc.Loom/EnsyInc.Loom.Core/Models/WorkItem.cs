@@ -15,6 +15,11 @@ public sealed record WorkItem : BaseModel
 
     public Guid? AssignedToId { get; init; }
 
+    /// <summary>
+    /// The sprint the item is currently in, or null when it is in the backlog.
+    /// </summary>
+    public Guid? SprintId { get; init; }
+
     public required Guid CreatedById { get; init; }
 
     /// <summary>

@@ -50,6 +50,13 @@ internal static class WorkItemConfig
             .HasForeignKey(e => e.CreatedById)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<SprintEntity>()
+            .WithMany()
+            .HasForeignKey(e => e.SprintId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(e => e.SprintId);
+
         builder.HasIndex(e => new { e.ProjectId, e.Number })
             .IsUnique()
             .HasFilter("[DeletedAt] IS NULL");

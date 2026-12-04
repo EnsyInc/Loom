@@ -41,4 +41,9 @@ public enum WorkItemRevisionProperty
     /// A link to another work item. The change's relationship type id says which type.
     /// </summary>
     Link = 7,
+
+    /// <summary>
+    /// The sprint the item is in. A null value means the backlog.
+    /// </summary>
+    Sprint = 8,
 }
