@@ -128,4 +128,12 @@ public static class ErrorCodes
     public const string WorkItemQueryInvalidError = "[WorkItemQueryInvalidError]";
 
     #endregion
+
+    #region SavedQueries
+
+    public const string SavedQueryNotFoundError = "[SavedQueryNotFoundError]";
+    public const string SavedQueryNameAlreadyExistsError = "[SavedQueryNameAlreadyExistsError]";
+    public const string SavedQueryNotOwnerError = "[SavedQueryNotOwnerError]";
+
+    #endregion
 }

@@ -70,6 +70,10 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse SprintNotInProjectError = new("SprintNotInProject", "The sprint belongs to a different project than the work item.", []);
 
+    public static readonly ErrorResponse SavedQueryNotFoundError = new("SavedQueryNotFound", "The requested saved query was not found.", []);
+
+    public static readonly ErrorResponse SavedQueryNotOwnerError = new("SavedQueryNotOwner", "Only the saved query's owner can change or delete it.", []);
+
     public static readonly ErrorResponse UnexpectedError =new("UnexpectedError", "An unexpected error occurred.", []);
 
     public static ErrorResponse ValidationError(Dictionary<string, string> parameters)
@@ -122,4 +126,7 @@ internal static class ErrorResponses
 
     public static ErrorResponse DuplicateFieldValueError(Guid fieldId)
         => new("DuplicateFieldValue", "A value was supplied more than once for the same field.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse SavedQueryNameAlreadyExistsError(Guid existingSavedQueryId)
+        => new("SavedQueryNameAlreadyExists", "You already have a saved query with this name.", new Dictionary<string, string> { ["ExistingSavedQueryId"] = existingSavedQueryId.ToString() });
 }
