@@ -1,0 +1,77 @@
+using System.Data.SqlTypes;
+
+using EnsyInc.Loom.Core.Errors;
+using EnsyInc.Loom.Core.Models;
+using EnsyInc.Loom.DataAccess.Abstractions;
+using EnsyInc.Loom.DataAccess.Mappers;
+using EnsyInc.Loom.DataAccess.Models;
+using EnsyInc.Loom.Services.Abstractions;
+
+using EnsyNet.Core.Results;
+using EnsyNet.DataAccess.Abstractions.Errors;
+
+namespace EnsyInc.Loom.Services.Implementations;
+
+internal sealed class WorkItemHistoryService(
+    IWorkItemRevisionRepo revisionRepo,
+    IWorkItemRevisionChangeRepo changeRepo,
+    IWorkItemRepo workItemRepo) : IWorkItemHistoryService
+{
+    public async Task<Result<IEnumerable<WorkItemRevisionWithChanges>>> GetHistory(Guid workItemId, CancellationToken ct)
+    {
+        var revisions = await revisionRepo.GetManyByExpression(r => r.WorkItemId == workItemId, ct);
+        if (revisions.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(new UnexpectedError());
+        }
+
+        // No history: only a live item has an (empty) history. A deleted item always has at
+        // least its Deleted revision, unless it was deleted before history was recorded.
+        if (!revisions.Data.Any())
+        {
+            var itemCheck = await CheckWorkItemExists(workItemId, ct);
+            return itemCheck.HasError
+                ? Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(itemCheck.Error)
+                : Result.Ok(Enumerable.Empty<WorkItemRevisionWithChanges>());
+        }
+
+        var revisionIds = revisions.Data.Select(r => r.Id).ToHashSet();
+        var changes = await changeRepo.GetManyByExpression(c => revisionIds.Contains(c.RevisionId), ct);
+        if (changes.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(new UnexpectedError());
+        }
+
+        // Ids are sequential in SQL Server's uniqueidentifier ordering (not Guid.CompareTo's), so
+        // SqlGuid breaks CreatedAt ties in the order the rows were inserted.
+        var changesByRevision = changes.Data
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => new SqlGuid(c.Id))
+            .GroupBy(c => c.RevisionId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<WorkItemRevisionChange>)[.. g.Select(c => c.ToCoreModel())]);
+
+        var history = revisions.Data
+            .OrderBy(r => r.CreatedAt)
+            .ThenBy(r => new SqlGuid(r.Id))
+            .Select(r => new WorkItemRevisionWithChanges(
+                r.ToCoreModel(),
+                changesByRevision.TryGetValue(r.Id, out var revisionChanges) ? revisionChanges : []));
+
+        return Result.Ok(history);
+    }
+
+    private async Task<Result> CheckWorkItemExists(Guid id, CancellationToken ct)
+    {
+        var result = await workItemRepo.GetById(id, ct);
+        if (result.HasError)
+        {
+            return result.Error switch
+            {
+                EntityNotFoundError<WorkItemEntity> => Result.FromError(new WorkItemNotFoundError()),
+                _ => Result.FromError(new UnexpectedError()),
+            };
+        }
+
+        return Result.Ok();
+    }
+}

@@ -1,11 +1,10 @@
+using EnsyInc.Loom.Api.Auth;
 using EnsyInc.Loom.Api.Exceptions;
 using EnsyInc.Loom.Api.Models;
 using EnsyInc.Loom.Api.Models.Mappers;
 using EnsyInc.Loom.Core.Errors;
 using EnsyInc.Loom.Core.Models;
 using EnsyInc.Loom.Services.Abstractions;
-
-using EnsyNet.Core.Results;
 
 using FluentValidation;
 
@@ -22,7 +21,7 @@ namespace EnsyInc.Loom.Api.Controllers;
 public sealed class WorkItemsController(
     IWorkItemsService workItemsService,
     IProjectsService projectsService,
-    IUsersService usersService,
+    ICurrentUserResolver currentUserResolver,
     IValidator<CreateWorkItemRequest> createWorkItemValidator,
     IValidator<UpdateWorkItemRequest> updateWorkItemValidator,
     IValidator<TransitionWorkItemStatusRequest> transitionStatusValidator)
@@ -96,14 +95,14 @@ public sealed class WorkItemsController(
     {
         await createWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await ResolveCurrentUserId(ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
         if (currentUserId.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
         var item = request.ToCoreModel(currentUserId.Data);
-        var result = await workItemsService.CreateWorkItem(item, request.ToFieldValues(), ct);
+        var result = await workItemsService.CreateWorkItem(item, request.ToFieldValues(), currentUserId.Data, ct);
 
         return result switch
         {
@@ -141,7 +140,13 @@ public sealed class WorkItemsController(
     {
         await updateWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var result = await workItemsService.UpdateWorkItem(id, request.Title, request.Description, request.Points, request.AssignedToId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.UpdateWorkItem(id, request.Title, request.Description, request.Points, request.AssignedToId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -169,7 +174,13 @@ public sealed class WorkItemsController(
     {
         await transitionStatusValidator.ValidateAndThrowAsync(request, ct);
 
-        var result = await workItemsService.TransitionStatus(id, request.StatusId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.TransitionStatus(id, request.StatusId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -195,7 +206,13 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetParent(Guid id, SetWorkItemParentRequest request, CancellationToken ct)
     {
-        var result = await workItemsService.SetParent(id, request.ParentId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.SetParent(id, request.ParentId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -216,29 +233,27 @@ public sealed class WorkItemsController(
     /// <param name="id">The item's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The item is deleted (or was already gone).</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteWorkItem(Guid id, CancellationToken ct)
     {
-        var result = await workItemsService.SoftDeleteWorkItem(id, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.SoftDeleteWorkItem(id, currentUserId.Data, ct);
 
         return result switch
         {
             { HasError: false } => NoContent(),
             _ => throw new UnhandledResultErrorException(),
         };
-    }
-
-    private async Task<Result<Guid>> ResolveCurrentUserId(CancellationToken ct)
-    {
-        // Guaranteed present: JwtBearerEvents.OnTokenValidated already fails any token missing this claim,
-        // so no request reaches here without it.
-        var entraObjectId = User.FindFirst("oid")!.Value;
-        var result = await usersService.GetByEntraObjectId(entraObjectId, ct);
-
-        return result.HasError ? Result.FromError<Guid>(result.Error) : Result.Ok(result.Data.Id);
     }
 
     private async Task<GetWorkItemResponse> ToResponse(WorkItem item, CancellationToken ct)

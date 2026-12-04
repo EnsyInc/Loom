@@ -1,3 +1,4 @@
+using EnsyInc.Loom.Api.Auth;
 using EnsyInc.Loom.Api.Exceptions;
 using EnsyInc.Loom.Api.Models;
 using EnsyInc.Loom.Api.Models.Mappers;
@@ -18,6 +19,7 @@ namespace EnsyInc.Loom.Api.Controllers;
 [Produces("application/json")]
 public sealed class WorkItemLinksController(
     IWorkItemLinksService linksService,
+    ICurrentUserResolver currentUserResolver,
     IValidator<CreateWorkItemLinkRequest> createLinkValidator)
     : ControllerBase
 {
@@ -62,7 +64,13 @@ public sealed class WorkItemLinksController(
     {
         await createLinkValidator.ValidateAndThrowAsync(request, ct);
 
-        var result = await linksService.CreateLink(workItemId, request.RelationshipTypeId, request.TargetWorkItemId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await linksService.CreateLink(workItemId, request.RelationshipTypeId, request.TargetWorkItemId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -81,13 +89,21 @@ public sealed class WorkItemLinksController(
     /// <param name="linkId">The link's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The link is removed (or was already gone).</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{linkId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteLink(Guid workItemId, Guid linkId, CancellationToken ct)
     {
-        var result = await linksService.SoftDeleteLink(workItemId, linkId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await linksService.SoftDeleteLink(workItemId, linkId, currentUserId.Data, ct);
 
         return result switch
         {

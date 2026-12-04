@@ -14,7 +14,10 @@ internal sealed class WorkItemFieldsService(
     IWorkItemFieldRepo fieldValueRepo,
     IWorkItemRepo workItemRepo,
     ITplWorkItemFieldRepo tplFieldRepo,
-    ITplWorkItemFieldOptionRepo tplFieldOptionRepo) : IWorkItemFieldsService
+    ITplWorkItemFieldOptionRepo tplFieldOptionRepo,
+    IUserRepo userRepo,
+    IUnitOfWork unitOfWork,
+    WorkItemHistoryWriter historyWriter) : IWorkItemFieldsService
 {
     public async Task<Result<IEnumerable<WorkItemField>>> ListFieldValues(Guid workItemId, CancellationToken ct)
     {
@@ -34,7 +37,7 @@ internal sealed class WorkItemFieldsService(
             : Result.Ok(result.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<WorkItemField>> SetFieldValue(WorkItemField value, CancellationToken ct)
+    public async Task<Result<WorkItemField>> SetFieldValue(WorkItemField value, Guid actorId, CancellationToken ct)
     {
         var contextCheck = await ValidateFieldContext(value.WorkItemId, value.FieldId, ct);
         if (contextCheck.HasError)
@@ -64,17 +67,69 @@ internal sealed class WorkItemFieldsService(
         }
 
         var existing = await fieldValueRepo.GetByExpression(f => f.WorkItemId == value.WorkItemId && f.FieldId == value.FieldId, ct);
-        if (existing.HasError)
+        if (existing.HasError && existing.Error is not EntityNotFoundError<WorkItemFieldEntity>)
         {
-            return existing.Error is EntityNotFoundError<WorkItemFieldEntity>
-                ? await InsertFieldValue(value, ct)
-                : Result.FromError<WorkItemField>(new UnexpectedError());
+            return Result.FromError<WorkItemField>(new UnexpectedError());
         }
 
-        return await UpdateFieldValue(existing.Data, value, ct);
+        var existingEntity = existing.HasError ? null : existing.Data;
+        var oldValue = existingEntity?.ToCoreModel();
+
+        // Setting the value the field already has still runs the update, but records nothing.
+        var changes = new List<RevisionChange>();
+        if (oldValue is null || !RevisionSnapshots.SameFieldValue(oldValue, value))
+        {
+            var labels = await RevisionSnapshots.LoadFieldRefLabels(oldValue is null ? [value] : [oldValue, value], tplFieldOptionRepo, userRepo, ct);
+            if (labels.HasError)
+            {
+                return Result.FromError<WorkItemField>(labels.Error);
+            }
+
+            changes.Add(RevisionSnapshots.FieldChange(field.Id, oldValue, value, labels.Data));
+        }
+
+        WorkItemField? saved = null;
+        var lostInsertRace = false;
+
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            if (existingEntity is null)
+            {
+                var insertResult = await fieldValueRepo.Insert(value.ToEntityModel(), ct);
+                if (insertResult.HasError)
+                {
+                    // A concurrent set inserted the value first; that call recorded its own change.
+                    lostInsertRace = insertResult.Error is UniqueConstraintViolationError;
+                    return lostInsertRace ? Result.Ok() : Result.FromError(new UnexpectedError());
+                }
+
+                saved = insertResult.Data.ToCoreModel();
+            }
+            else
+            {
+                var updateResult = await UpdateFieldValue(existingEntity, value, ct);
+                if (updateResult.HasError)
+                {
+                    return Result.FromError(updateResult.Error);
+                }
+
+                saved = updateResult.Data;
+            }
+
+            return await historyWriter.Record(value.WorkItemId, actorId, WorkItemRevisionKind.Updated, changes, ct);
+        }, ct);
+
+        if (transactionResult.HasError)
+        {
+            return Result.FromError<WorkItemField>(transactionResult.Error);
+        }
+
+        return lostInsertRace
+            ? await GetFieldValue(value.WorkItemId, value.FieldId, ct)
+            : Result.Ok(saved!);
     }
 
-    public async Task<Result<WorkItemField>> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
+    public async Task<Result<WorkItemField>> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, Guid actorId, CancellationToken ct)
     {
         var contextCheck = await ValidateFieldContext(workItemId, fieldId, ct);
         if (contextCheck.HasError)
@@ -104,22 +159,37 @@ internal sealed class WorkItemFieldsService(
             return Result.FromError<WorkItemField>(new UnexpectedError());
         }
 
+        var change = new RevisionChange(WorkItemRevisionProperty.Field, null, null, optionId, optionResult.Data.Label, FieldId: fieldId);
         var toInsert = new WorkItemField { WorkItemId = workItemId, FieldId = fieldId, ValueOptionId = optionId };
-        var insertResult = await fieldValueRepo.Insert(toInsert.ToEntityModel(), ct);
+        WorkItemField? inserted = null;
+        var lostInsertRace = false;
 
-        if (insertResult.HasError)
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
         {
-            return insertResult.Error switch
+            var insertResult = await fieldValueRepo.Insert(toInsert.ToEntityModel(), ct);
+            if (insertResult.HasError)
             {
-                UniqueConstraintViolationError => await GetMultiOptionValue(workItemId, fieldId, optionId, ct),
-                _ => Result.FromError<WorkItemField>(new UnexpectedError()),
-            };
+                // A concurrent add selected the option first; that call recorded its own change.
+                lostInsertRace = insertResult.Error is UniqueConstraintViolationError;
+                return lostInsertRace ? Result.Ok() : Result.FromError(new UnexpectedError());
+            }
+
+            inserted = insertResult.Data.ToCoreModel();
+
+            return await historyWriter.Record(workItemId, actorId, WorkItemRevisionKind.Updated, [change], ct);
+        }, ct);
+
+        if (transactionResult.HasError)
+        {
+            return Result.FromError<WorkItemField>(transactionResult.Error);
         }
 
-        return Result.Ok(insertResult.Data.ToCoreModel());
+        return lostInsertRace
+            ? await GetMultiOptionValue(workItemId, fieldId, optionId, ct)
+            : Result.Ok(inserted!);
     }
 
-    public async Task<Result> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
+    public async Task<Result> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, Guid actorId, CancellationToken ct)
     {
         var existing = await fieldValueRepo.GetByExpression(f => f.WorkItemId == workItemId && f.FieldId == fieldId && f.ValueOptionId == optionId, ct);
         if (existing.HasError)
@@ -148,18 +218,10 @@ internal sealed class WorkItemFieldsService(
             }
         }
 
-        var deleteResult = await fieldValueRepo.SoftDelete(existing.Data.Id, ct);
-
-        return deleteResult.HasError
-            ? deleteResult.Error switch
-            {
-                DeleteOperationFailedError => Result.Ok(),
-                _ => Result.FromError(new UnexpectedError()),
-            }
-            : Result.Ok();
+        return await DeleteAndRecord(existing.Data, actorId, ct);
     }
 
-    public async Task<Result> DeleteFieldValue(Guid workItemId, Guid fieldId, CancellationToken ct)
+    public async Task<Result> DeleteFieldValue(Guid workItemId, Guid fieldId, Guid actorId, CancellationToken ct)
     {
         var contextCheck = await ValidateFieldContext(workItemId, fieldId, ct);
         if (contextCheck.HasError)
@@ -183,15 +245,38 @@ internal sealed class WorkItemFieldsService(
             return Result.FromError(new RequiredFieldCannotBeClearedError(fieldId));
         }
 
-        var deleteResult = await fieldValueRepo.SoftDelete(existing.Data.Id, ct);
+        return await DeleteAndRecord(existing.Data, actorId, ct);
+    }
 
-        return deleteResult.HasError
-            ? deleteResult.Error switch
+    /// <summary>
+    /// Soft-deletes a field value row and records its removal. Losing a race with a concurrent
+    /// delete of the same row is success (idempotent), and records nothing.
+    /// </summary>
+    private async Task<Result> DeleteAndRecord(WorkItemFieldEntity existing, Guid actorId, CancellationToken ct)
+    {
+        var oldValue = existing.ToCoreModel();
+        var labels = await RevisionSnapshots.LoadFieldRefLabels([oldValue], tplFieldOptionRepo, userRepo, ct);
+        if (labels.HasError)
+        {
+            return Result.FromError(labels.Error);
+        }
+
+        var change = RevisionSnapshots.FieldChange(existing.FieldId, oldValue, null, labels.Data);
+
+        return await unitOfWork.RunInTransaction(async () =>
+        {
+            var deleteResult = await fieldValueRepo.SoftDelete(existing.Id, ct);
+            if (deleteResult.HasError)
             {
-                DeleteOperationFailedError => Result.Ok(),
-                _ => Result.FromError(new UnexpectedError()),
+                return deleteResult.Error switch
+                {
+                    DeleteOperationFailedError => Result.Ok(),
+                    _ => Result.FromError(new UnexpectedError()),
+                };
             }
-            : Result.Ok();
+
+            return await historyWriter.Record(existing.WorkItemId, actorId, WorkItemRevisionKind.Updated, [change], ct);
+        }, ct);
     }
 
     /// <summary>
@@ -216,22 +301,6 @@ internal sealed class WorkItemFieldsService(
         }
 
         return Result.Ok(fieldResult.Data);
-    }
-
-    private async Task<Result<WorkItemField>> InsertFieldValue(WorkItemField value, CancellationToken ct)
-    {
-        var insertResult = await fieldValueRepo.Insert(value.ToEntityModel(), ct);
-
-        if (insertResult.HasError)
-        {
-            return insertResult.Error switch
-            {
-                UniqueConstraintViolationError => await GetFieldValue(value.WorkItemId, value.FieldId, ct),
-                _ => Result.FromError<WorkItemField>(new UnexpectedError()),
-            };
-        }
-
-        return Result.Ok(insertResult.Data.ToCoreModel());
     }
 
     private async Task<Result<WorkItemField>> UpdateFieldValue(WorkItemFieldEntity existing, WorkItemField value, CancellationToken ct)

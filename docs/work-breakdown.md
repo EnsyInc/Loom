@@ -188,12 +188,18 @@ and it can't switch symmetric ↔ directional while links use it.
 
 ---
 
-## Phase 5 — Work item history
+## Phase 5 — Work item history (done)
+
+Built as `GET /work-items/{id}/history`, written by an internal
+`WorkItemHistoryWriter` that every work item / field value / link mutation
+calls inside its transaction. The actor comes from `ICurrentUserResolver`.
+Shape and rules are recorded under open question 1 in `loom-data-model.md`.
 
 **Depends on:** Phase 3 (needs `WorkItem` to have something to log against).
 Do this before or alongside Phase 6 — sprint burndown reads from it.
 
-- **Resolve open question 1** first (it blocks the schema):
+- **Open question 1 resolved** (2026-12-04): grouped per save, ids plus a
+  name snapshot — see `loom-data-model.md`. The original options were:
   1. Grouped per save (`WorkItemRevision` + `WorkItemRevisionChange`) vs.
      one flat change table.
   2. Store referenced ids only (rename-safe reads recompute names; renames

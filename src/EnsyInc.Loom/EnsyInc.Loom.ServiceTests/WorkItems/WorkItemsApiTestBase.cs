@@ -87,6 +87,15 @@ public abstract class WorkItemsApiTestBase(ApiFixture fixture) : WorkItemTemplat
         return body.Links.ToList();
     }
 
+    /// <summary>Gets the item's history, oldest revision first.</summary>
+    protected async Task<IReadOnlyList<GetWorkItemRevisionResponse>> GetHistory(Guid workItemId, CancellationToken ct)
+    {
+        var response = await Fixture.Client.GetAsync($"/work-items/{workItemId}/history", ct);
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<GetWorkItemHistoryResponse>(ApiFixture.JsonOptions, ct))!;
+        return body.Revisions.ToList();
+    }
+
     /// <summary>
     /// Creates a project and a work item type with two statuses (To Do -> In Progress, with To Do
     /// as the initial status and an allowed transition between them), opted into the project.

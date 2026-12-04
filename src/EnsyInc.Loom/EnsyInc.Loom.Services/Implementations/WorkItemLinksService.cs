@@ -13,11 +13,14 @@ namespace EnsyInc.Loom.Services.Implementations;
 internal sealed class WorkItemLinksService(
     IWorkItemRelRepo relRepo,
     IWorkItemRelTypeRepo relTypeRepo,
-    IWorkItemRepo workItemRepo) : IWorkItemLinksService
+    IWorkItemRepo workItemRepo,
+    IProjectRepo projectRepo,
+    IUnitOfWork unitOfWork,
+    WorkItemHistoryWriter historyWriter) : IWorkItemLinksService
 {
     public async Task<Result<IEnumerable<WorkItemLink>>> ListLinks(Guid workItemId, CancellationToken ct)
     {
-        var itemCheck = await CheckWorkItemExists(workItemId, new WorkItemNotFoundError(), ct);
+        var itemCheck = await GetWorkItem(workItemId, new WorkItemNotFoundError(), ct);
         if (itemCheck.HasError)
         {
             return Result.FromError<IEnumerable<WorkItemLink>>(itemCheck.Error);
@@ -46,23 +49,23 @@ internal sealed class WorkItemLinksService(
         return Result.Ok(links);
     }
 
-    public async Task<Result<WorkItemLink>> CreateLink(Guid sourceId, Guid typeId, Guid targetId, CancellationToken ct)
+    public async Task<Result<WorkItemLink>> CreateLink(Guid sourceId, Guid typeId, Guid targetId, Guid actorId, CancellationToken ct)
     {
         if (sourceId == targetId)
         {
             return Result.FromError<WorkItemLink>(new WorkItemCannotLinkToItselfError());
         }
 
-        var sourceCheck = await CheckWorkItemExists(sourceId, new WorkItemNotFoundError(), ct);
-        if (sourceCheck.HasError)
+        var source = await GetWorkItem(sourceId, new WorkItemNotFoundError(), ct);
+        if (source.HasError)
         {
-            return Result.FromError<WorkItemLink>(sourceCheck.Error);
+            return Result.FromError<WorkItemLink>(source.Error);
         }
 
-        var targetCheck = await CheckWorkItemExists(targetId, new LinkTargetNotFoundError(), ct);
-        if (targetCheck.HasError)
+        var target = await GetWorkItem(targetId, new LinkTargetNotFoundError(), ct);
+        if (target.HasError)
         {
-            return Result.FromError<WorkItemLink>(targetCheck.Error);
+            return Result.FromError<WorkItemLink>(target.Error);
         }
 
         var typeResult = await relTypeRepo.GetById(typeId, ct);
@@ -78,20 +81,37 @@ internal sealed class WorkItemLinksService(
         var type = typeResult.Data.ToCoreModel();
         var rel = ToCanonical(new WorkItemRel { TypeId = typeId, SourceId = sourceId, TargetId = targetId }, type);
 
-        var insertResult = await relRepo.Insert(rel.ToEntityModel(), ct);
-        if (insertResult.HasError)
+        var changes = await BuildLinkChanges(rel, type, source.Data, target.Data, added: true, ct);
+        if (changes.HasError)
         {
-            return insertResult.Error switch
-            {
-                UniqueConstraintViolationError => await BuildAlreadyExistsError(rel, ct),
-                _ => Result.FromError<WorkItemLink>(new UnexpectedError()),
-            };
+            return Result.FromError<WorkItemLink>(changes.Error);
         }
 
-        return Result.Ok(new WorkItemLink(insertResult.Data.ToCoreModel(), type, sourceId));
+        WorkItemRelEntity? inserted = null;
+
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            var insertResult = await relRepo.Insert(rel.ToEntityModel(), ct);
+            if (insertResult.HasError)
+            {
+                return insertResult.Error switch
+                {
+                    UniqueConstraintViolationError => await BuildAlreadyExistsError(rel, ct),
+                    _ => Result.FromError(new UnexpectedError()),
+                };
+            }
+
+            inserted = insertResult.Data;
+
+            return await RecordOnBothItems(changes.Data, actorId, ct);
+        }, ct);
+
+        return transactionResult.HasError
+            ? Result.FromError<WorkItemLink>(transactionResult.Error)
+            : Result.Ok(new WorkItemLink(inserted!.ToCoreModel(), type, sourceId));
     }
 
-    public async Task<Result> SoftDeleteLink(Guid workItemId, Guid linkId, CancellationToken ct)
+    public async Task<Result> SoftDeleteLink(Guid workItemId, Guid linkId, Guid actorId, CancellationToken ct)
     {
         var existing = await relRepo.GetById(linkId, ct);
         if (existing.HasError)
@@ -105,15 +125,49 @@ internal sealed class WorkItemLinksService(
             return Result.Ok();
         }
 
-        var deleteResult = await relRepo.SoftDelete(linkId, ct);
+        var rel = existing.Data.ToCoreModel();
 
-        return deleteResult.HasError
-            ? deleteResult.Error switch
+        // A link's type can't be deleted while the link exists.
+        var typeResult = await relTypeRepo.GetById(rel.TypeId, ct);
+        if (typeResult.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        var items = await workItemRepo.GetManyByExpression(w => w.Id == rel.SourceId || w.Id == rel.TargetId, ct);
+        if (items.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        var itemById = items.Data.ToDictionary(w => w.Id);
+        var changes = await BuildLinkChanges(
+            rel,
+            typeResult.Data.ToCoreModel(),
+            itemById.GetValueOrDefault(rel.SourceId),
+            itemById.GetValueOrDefault(rel.TargetId),
+            added: false,
+            ct);
+        if (changes.HasError)
+        {
+            return Result.FromError(changes.Error);
+        }
+
+        return await unitOfWork.RunInTransaction(async () =>
+        {
+            var deleteResult = await relRepo.SoftDelete(linkId, ct);
+            if (deleteResult.HasError)
             {
-                DeleteOperationFailedError => Result.Ok(),
-                _ => Result.FromError(new UnexpectedError()),
+                // Lost a race with a concurrent delete: already gone, and that delete recorded it.
+                return deleteResult.Error switch
+                {
+                    DeleteOperationFailedError => Result.Ok(),
+                    _ => Result.FromError(new UnexpectedError()),
+                };
             }
-            : Result.Ok();
+
+            return await RecordOnBothItems(changes.Data, actorId, ct);
+        }, ct);
     }
 
     /// <summary>
@@ -125,28 +179,78 @@ internal sealed class WorkItemLinksService(
             ? rel with { SourceId = rel.TargetId, TargetId = rel.SourceId }
             : rel;
 
-    private async Task<Result> CheckWorkItemExists(Guid id, Error notFoundError, CancellationToken ct)
+    /// <summary>
+    /// The link's addition (or removal) as recorded on each of its two items: each refers to the
+    /// item at the other end, labeled from its own side. Either item may be null if it couldn't be
+    /// read, which only leaves its key out of the snapshot.
+    /// </summary>
+    private async Task<Result<IReadOnlyList<(Guid WorkItemId, RevisionChange Change)>>> BuildLinkChanges(
+        WorkItemRel rel,
+        WorkItemRelType type,
+        WorkItemEntity? source,
+        WorkItemEntity? target,
+        bool added,
+        CancellationToken ct)
+    {
+        var items = new[] { source, target }.Where(i => i is not null).Select(i => i!);
+        var keys = await RevisionSnapshots.LoadItemKeys(items, projectRepo, ct);
+        if (keys.HasError)
+        {
+            return Result.FromError<IReadOnlyList<(Guid, RevisionChange)>>(keys.Error);
+        }
+
+        (Guid, RevisionChange) ChangeOn(Guid itemId)
+        {
+            var side = new WorkItemLink(rel, type, itemId);
+            var otherId = side.RelatedWorkItemId;
+            var value = RevisionSnapshots.LinkValue(side.Label, RevisionSnapshots.Lookup(keys.Data, otherId));
+
+            var change = added
+                ? new RevisionChange(WorkItemRevisionProperty.Link, null, null, otherId, value, RelTypeId: rel.TypeId)
+                : new RevisionChange(WorkItemRevisionProperty.Link, otherId, value, null, null, RelTypeId: rel.TypeId);
+
+            return (itemId, change);
+        }
+
+        return Result.Ok<IReadOnlyList<(Guid, RevisionChange)>>([ChangeOn(rel.SourceId), ChangeOn(rel.TargetId)]);
+    }
+
+    private async Task<Result> RecordOnBothItems(IReadOnlyList<(Guid WorkItemId, RevisionChange Change)> changes, Guid actorId, CancellationToken ct)
+    {
+        foreach (var (workItemId, change) in changes)
+        {
+            var recordResult = await historyWriter.Record(workItemId, actorId, WorkItemRevisionKind.Updated, [change], ct);
+            if (recordResult.HasError)
+            {
+                return recordResult;
+            }
+        }
+
+        return Result.Ok();
+    }
+
+    private async Task<Result<WorkItemEntity>> GetWorkItem(Guid id, Error notFoundError, CancellationToken ct)
     {
         var result = await workItemRepo.GetById(id, ct);
         if (result.HasError)
         {
             return result.Error switch
             {
-                EntityNotFoundError<WorkItemEntity> => Result.FromError(notFoundError),
-                _ => Result.FromError(new UnexpectedError()),
+                EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItemEntity>(notFoundError),
+                _ => Result.FromError<WorkItemEntity>(new UnexpectedError()),
             };
         }
 
-        return Result.Ok();
+        return Result.Ok(result.Data);
     }
 
-    private async Task<Result<WorkItemLink>> BuildAlreadyExistsError(WorkItemRel rel, CancellationToken ct)
+    private async Task<Result> BuildAlreadyExistsError(WorkItemRel rel, CancellationToken ct)
     {
         var existing = await relRepo.GetByExpression(
             r => r.TypeId == rel.TypeId && r.SourceId == rel.SourceId && r.TargetId == rel.TargetId, ct);
 
         return existing.HasError
-            ? Result.FromError<WorkItemLink>(new UnexpectedError())
-            : Result.FromError<WorkItemLink>(new WorkItemLinkAlreadyExistsError(existing.Data.Id));
+            ? Result.FromError(new UnexpectedError())
+            : Result.FromError(new WorkItemLinkAlreadyExistsError(existing.Data.Id));
     }
 }

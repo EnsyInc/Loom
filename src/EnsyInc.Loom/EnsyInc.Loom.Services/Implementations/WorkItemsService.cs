@@ -22,7 +22,9 @@ internal sealed class WorkItemsService(
     IStatusTransitionRepo transitionRepo,
     IUserRepo userRepo,
     IWorkItemRelRepo relRepo,
-    IUnitOfWork unitOfWork) : IWorkItemsService
+    IWorkItemRelTypeRepo relTypeRepo,
+    IUnitOfWork unitOfWork,
+    WorkItemHistoryWriter historyWriter) : IWorkItemsService
 {
     public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, CancellationToken ct)
     {
@@ -71,7 +73,7 @@ internal sealed class WorkItemsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<WorkItem>> CreateWorkItem(WorkItem item, IEnumerable<WorkItemField> fieldValues, CancellationToken ct)
+    public async Task<Result<WorkItem>> CreateWorkItem(WorkItem item, IEnumerable<WorkItemField> fieldValues, Guid actorId, CancellationToken ct)
     {
         var values = fieldValues.ToList();
 
@@ -120,6 +122,7 @@ internal sealed class WorkItemsService(
             }
         }
 
+        WorkItemEntity? parent = null;
         if (item.ParentId is not null)
         {
             var parentResult = await workItemRepo.GetById(item.ParentId.Value, ct);
@@ -136,6 +139,8 @@ internal sealed class WorkItemsService(
             {
                 return Result.FromError<WorkItem>(new ParentMustBeInSameProjectError());
             }
+
+            parent = parentResult.Data;
         }
 
         var creatorCheck = await CheckUserExists(item.CreatedById, ct);
@@ -151,6 +156,13 @@ internal sealed class WorkItemsService(
         }
 
         var initialStatusId = typeResult.Data.InitialStatusId.Value;
+
+        var createdChanges = await BuildCreatedChanges(item, projectResult.Data.Key, parent, initialStatusId, values, ct);
+        if (createdChanges.HasError)
+        {
+            return Result.FromError<WorkItem>(createdChanges.Error);
+        }
+
         WorkItemEntity? insertedEntity = null;
 
         var transactionResult = await unitOfWork.RunInTransaction(async () =>
@@ -176,20 +188,20 @@ internal sealed class WorkItemsService(
 
             insertedEntity = insertResult.Data;
 
-            if (values.Count == 0)
+            if (values.Count > 0)
             {
-                return Result.Ok();
+                // Insert, not InsertAtomic: the latter opens its own transaction, which can't nest
+                // inside the one RunInTransaction already has open on this connection. Atomicity here
+                // instead comes from the outer transaction rolling back the whole operation on error.
+                var fieldEntities = values.Select(v => (v with { WorkItemId = insertedEntity.Id }).ToEntityModel());
+                var fieldsInsertResult = await fieldValueRepo.Insert(fieldEntities, ct);
+                if (fieldsInsertResult.HasError)
+                {
+                    return Result.FromError(new UnexpectedError());
+                }
             }
 
-            // Insert, not InsertAtomic: the latter opens its own transaction, which can't nest
-            // inside the one RunInTransaction already has open on this connection. Atomicity here
-            // instead comes from the outer transaction rolling back the whole operation on error.
-            var fieldEntities = values.Select(v => (v with { WorkItemId = insertedEntity.Id }).ToEntityModel());
-            var fieldsInsertResult = await fieldValueRepo.Insert(fieldEntities, ct);
-
-            return fieldsInsertResult.HasError
-                ? Result.FromError(new UnexpectedError())
-                : Result.Ok();
+            return await historyWriter.Record(insertedEntity.Id, actorId, WorkItemRevisionKind.Created, createdChanges.Data, ct);
         }, ct);
 
         return transactionResult.HasError
@@ -197,7 +209,7 @@ internal sealed class WorkItemsService(
             : Result.Ok(insertedEntity!.ToCoreModel());
     }
 
-    public async Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, CancellationToken ct)
+    public async Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, Guid actorId, CancellationToken ct)
     {
         var existing = await GetWorkItem(id, ct);
         if (existing.HasError)
@@ -214,21 +226,34 @@ internal sealed class WorkItemsService(
             }
         }
 
-        var updateResult = await workItemRepo.Update(id, updates =>
+        var changes = await BuildUpdatedChanges(existing.Data, title, description, points, assignedToId, ct);
+        if (changes.HasError)
         {
-            updates.AddUpdate(w => w.Title, _ => title);
-            updates.AddUpdate(w => w.Description, _ => description);
-            updates.AddUpdate(w => w.Points, _ => points);
-            updates.AddUpdate(w => w.AssignedToId, _ => assignedToId);
+            return Result.FromError<WorkItem>(changes.Error);
+        }
+
+        // The update runs even when nothing changed (it still bumps UpdatedAt); only the revision is skipped.
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            var updateResult = await workItemRepo.Update(id, updates =>
+            {
+                updates.AddUpdate(w => w.Title, _ => title);
+                updates.AddUpdate(w => w.Description, _ => description);
+                updates.AddUpdate(w => w.Points, _ => points);
+                updates.AddUpdate(w => w.AssignedToId, _ => assignedToId);
+            }, ct);
+
+            if (updateResult.HasError)
+            {
+                return MapItemUpdateError(updateResult.Error);
+            }
+
+            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, changes.Data, ct);
         }, ct);
 
-        if (updateResult.HasError)
+        if (transactionResult.HasError)
         {
-            return updateResult.Error switch
-            {
-                UpdateOperationFailedError => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                _ => Result.FromError<WorkItem>(new UnexpectedError()),
-            };
+            return Result.FromError<WorkItem>(transactionResult.Error);
         }
 
         return Result.Ok(existing.Data with
@@ -241,7 +266,7 @@ internal sealed class WorkItemsService(
         });
     }
 
-    public async Task<Result<WorkItem>> TransitionStatus(Guid id, Guid newStatusId, CancellationToken ct)
+    public async Task<Result<WorkItem>> TransitionStatus(Guid id, Guid newStatusId, Guid actorId, CancellationToken ct)
     {
         var existing = await GetWorkItem(id, ct);
         if (existing.HasError)
@@ -261,20 +286,41 @@ internal sealed class WorkItemsService(
             return Result.FromError<WorkItem>(new InvalidStatusTransitionError());
         }
 
-        var updateResult = await workItemRepo.Update(id, updates => updates.AddUpdate(w => w.StatusId, _ => newStatusId), ct);
-        if (updateResult.HasError)
+        var changes = new List<RevisionChange>();
+        var oldStatusId = existing.Data.StatusId;
+        if (oldStatusId != newStatusId)
         {
-            return updateResult.Error switch
+            var statusNames = await LoadStatusNames([oldStatusId, newStatusId], ct);
+            if (statusNames.HasError)
             {
-                UpdateOperationFailedError => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                _ => Result.FromError<WorkItem>(new UnexpectedError()),
-            };
+                return Result.FromError<WorkItem>(statusNames.Error);
+            }
+
+            changes.Add(new RevisionChange(
+                WorkItemRevisionProperty.Status,
+                oldStatusId,
+                RevisionSnapshots.Lookup(statusNames.Data, oldStatusId),
+                newStatusId,
+                RevisionSnapshots.Lookup(statusNames.Data, newStatusId)));
         }
 
-        return Result.Ok(existing.Data with { StatusId = newStatusId, UpdatedAt = DateTime.UtcNow });
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            var updateResult = await workItemRepo.Update(id, updates => updates.AddUpdate(w => w.StatusId, _ => newStatusId), ct);
+            if (updateResult.HasError)
+            {
+                return MapItemUpdateError(updateResult.Error);
+            }
+
+            return await historyWriter.Record(id, actorId, WorkItemRevisionKind.Updated, changes, ct);
+        }, ct);
+
+        return transactionResult.HasError
+            ? Result.FromError<WorkItem>(transactionResult.Error)
+            : Result.Ok(existing.Data with { StatusId = newStatusId, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result<WorkItem>> SetParent(Guid id, Guid? parentId, CancellationToken ct)
+    public async Task<Result<WorkItem>> SetParent(Guid id, Guid? parentId, Guid actorId, CancellationToken ct)
     {
         var existing = await GetWorkItem(id, ct);
         if (existing.HasError)
@@ -284,7 +330,7 @@ internal sealed class WorkItemsService(
 
         if (parentId is null)
         {
-            return await ApplyParentUpdate(existing.Data, null, ct);
+            return await ApplyParentUpdate(existing.Data, null, actorId, ct);
         }
 
         if (parentId == id)
@@ -318,16 +364,34 @@ internal sealed class WorkItemsService(
             return Result.FromError<WorkItem>(new ParentCycleDetectedError());
         }
 
-        return await ApplyParentUpdate(existing.Data, parentId, ct);
+        return await ApplyParentUpdate(existing.Data, parentResult.Data, actorId, ct);
     }
 
-    public Task<Result> SoftDeleteWorkItem(Guid id, CancellationToken ct)
-        => unitOfWork.RunInTransaction(async () =>
+    public async Task<Result> SoftDeleteWorkItem(Guid id, Guid actorId, CancellationToken ct)
+    {
+        // Read up front for its "KEY-N" snapshot, which orphaned children and linked items record.
+        // Already gone means there's nothing to delete or record (deletes are idempotent).
+        var itemResult = await workItemRepo.GetById(id, ct);
+        if (itemResult.HasError)
+        {
+            return itemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        var itemKeys = await RevisionSnapshots.LoadItemKeys([itemResult.Data], projectRepo, ct);
+        if (itemKeys.HasError)
+        {
+            return Result.FromError(itemKeys.Error);
+        }
+
+        var itemKey = RevisionSnapshots.Lookup(itemKeys.Data, id);
+
+        return await unitOfWork.RunInTransaction(async () =>
         {
             var result = await workItemRepo.SoftDelete(id, ct);
 
             if (result.HasError)
             {
+                // Lost a race with a concurrent delete: already gone, and that delete recorded it.
                 return result.Error switch
                 {
                     DeleteOperationFailedError => Result.Ok(),
@@ -335,20 +399,17 @@ internal sealed class WorkItemsService(
                 };
             }
 
-            // Direct children are orphaned (parentId cleared) rather than blocked or cascade-deleted.
-            var children = await workItemRepo.GetManyByExpression(w => w.ParentId == id, ct);
-            if (children.HasError)
+            var deletedRecord = await historyWriter.Record(id, actorId, WorkItemRevisionKind.Deleted, [], ct);
+            if (deletedRecord.HasError)
             {
-                return Result.FromError(new UnexpectedError());
+                return deletedRecord;
             }
 
-            foreach (var child in children.Data)
+            // Direct children are orphaned (parentId cleared) rather than blocked or cascade-deleted.
+            var orphanResult = await OrphanChildren(id, itemKey, actorId, ct);
+            if (orphanResult.HasError)
             {
-                var orphanResult = await workItemRepo.Update(child.Id, updates => updates.AddUpdate(w => w.ParentId, _ => null), ct);
-                if (orphanResult.HasError)
-                {
-                    return Result.FromError(new UnexpectedError());
-                }
+                return orphanResult;
             }
 
             // Also removes the item's field values, which are meaningless without it.
@@ -360,30 +421,284 @@ internal sealed class WorkItemsService(
 
             // And its links on either end, so a dangling link can't keep its relationship type
             // permanently blocked from deletion.
-            var linksResult = await relRepo.SoftDelete(r => r.SourceId == id || r.TargetId == id, ct);
-            if (linksResult.HasError && linksResult.Error is not BulkDeleteOperationFailedError)
+            return await RemoveLinks(id, itemKey, actorId, ct);
+        }, ct);
+    }
+
+    private async Task<Result> OrphanChildren(Guid id, string? itemKey, Guid actorId, CancellationToken ct)
+    {
+        var children = await workItemRepo.GetManyByExpression(w => w.ParentId == id, ct);
+        if (children.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        var parentRemoved = new RevisionChange(WorkItemRevisionProperty.Parent, id, itemKey, null, null);
+
+        foreach (var child in children.Data)
+        {
+            var orphanResult = await workItemRepo.Update(child.Id, updates => updates.AddUpdate(w => w.ParentId, _ => null), ct);
+            if (orphanResult.HasError)
             {
                 return Result.FromError(new UnexpectedError());
             }
 
-            return Result.Ok();
-        }, ct);
-
-    private async Task<Result<WorkItem>> ApplyParentUpdate(WorkItem existing, Guid? parentId, CancellationToken ct)
-    {
-        var updateResult = await workItemRepo.Update(existing.Id, updates => updates.AddUpdate(w => w.ParentId, _ => parentId), ct);
-
-        if (updateResult.HasError)
-        {
-            return updateResult.Error switch
+            var recordResult = await historyWriter.Record(child.Id, actorId, WorkItemRevisionKind.Updated, [parentRemoved], ct);
+            if (recordResult.HasError)
             {
-                UpdateOperationFailedError => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
-                _ => Result.FromError<WorkItem>(new UnexpectedError()),
-            };
+                return recordResult;
+            }
         }
 
-        return Result.Ok(existing with { ParentId = parentId, UpdatedAt = DateTime.UtcNow });
+        return Result.Ok();
     }
+
+    /// <summary>
+    /// Removes every link <paramref name="id"/> is on either end of, recording the removal on each
+    /// item at the other end (labeled from that item's side).
+    /// </summary>
+    private async Task<Result> RemoveLinks(Guid id, string? itemKey, Guid actorId, CancellationToken ct)
+    {
+        // Read before deleting: soft-deleted links are no longer readable.
+        var links = await relRepo.GetManyByExpression(r => r.SourceId == id || r.TargetId == id, ct);
+        if (links.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        var linksResult = await relRepo.SoftDelete(r => r.SourceId == id || r.TargetId == id, ct);
+        if (linksResult.HasError && linksResult.Error is not BulkDeleteOperationFailedError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        var rels = links.Data.Select(r => r.ToCoreModel()).ToList();
+        if (rels.Count == 0)
+        {
+            return Result.Ok();
+        }
+
+        var typeIds = rels.Select(r => r.TypeId).ToHashSet();
+        var types = await relTypeRepo.GetManyByExpression(t => typeIds.Contains(t.Id), ct);
+        if (types.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        // A link's type can't be deleted while the link exists, so every type is found here.
+        var typeById = types.Data.ToDictionary(t => t.Id, t => t.ToCoreModel());
+
+        var removalsByOtherItem = rels
+            .Select(rel => new WorkItemLink(rel, typeById[rel.TypeId], rel.SourceId == id ? rel.TargetId : rel.SourceId))
+            .GroupBy(otherSide => otherSide.ViewedFromId);
+
+        foreach (var group in removalsByOtherItem)
+        {
+            var changes = group
+                .Select(otherSide => new RevisionChange(
+                    WorkItemRevisionProperty.Link,
+                    id,
+                    RevisionSnapshots.LinkValue(otherSide.Label, itemKey),
+                    null,
+                    null,
+                    RelTypeId: otherSide.Rel.TypeId))
+                .ToList();
+
+            var recordResult = await historyWriter.Record(group.Key, actorId, WorkItemRevisionKind.Updated, changes, ct);
+            if (recordResult.HasError)
+            {
+                return recordResult;
+            }
+        }
+
+        return Result.Ok();
+    }
+
+    private async Task<Result<WorkItem>> ApplyParentUpdate(WorkItem existing, WorkItemEntity? newParent, Guid actorId, CancellationToken ct)
+    {
+        var parentId = newParent?.Id;
+
+        // Setting the parent it already has still runs the update, but records nothing.
+        var changes = new List<RevisionChange>();
+        if (existing.ParentId != parentId)
+        {
+            var change = await BuildParentChange(existing.ParentId, newParent, ct);
+            if (change.HasError)
+            {
+                return Result.FromError<WorkItem>(change.Error);
+            }
+
+            changes.Add(change.Data);
+        }
+
+        var transactionResult = await unitOfWork.RunInTransaction(async () =>
+        {
+            var updateResult = await workItemRepo.Update(existing.Id, updates => updates.AddUpdate(w => w.ParentId, _ => parentId), ct);
+            if (updateResult.HasError)
+            {
+                return MapItemUpdateError(updateResult.Error);
+            }
+
+            return await historyWriter.Record(existing.Id, actorId, WorkItemRevisionKind.Updated, changes, ct);
+        }, ct);
+
+        return transactionResult.HasError
+            ? Result.FromError<WorkItem>(transactionResult.Error)
+            : Result.Ok(existing with { ParentId = parentId, UpdatedAt = DateTime.UtcNow });
+    }
+
+    private async Task<Result<RevisionChange>> BuildParentChange(Guid? oldParentId, WorkItemEntity? newParent, CancellationToken ct)
+    {
+        var parents = new List<WorkItemEntity>();
+        if (newParent is not null)
+        {
+            parents.Add(newParent);
+        }
+
+        if (oldParentId is not null)
+        {
+            var oldParent = await workItemRepo.GetById(oldParentId.Value, ct);
+            if (!oldParent.HasError)
+            {
+                parents.Add(oldParent.Data);
+            }
+            else if (oldParent.Error is not EntityNotFoundError<WorkItemEntity>)
+            {
+                return Result.FromError<RevisionChange>(new UnexpectedError());
+            }
+        }
+
+        var keys = await RevisionSnapshots.LoadItemKeys(parents, projectRepo, ct);
+        if (keys.HasError)
+        {
+            return Result.FromError<RevisionChange>(keys.Error);
+        }
+
+        return Result.Ok(new RevisionChange(
+            WorkItemRevisionProperty.Parent,
+            oldParentId,
+            RevisionSnapshots.Lookup(keys.Data, oldParentId),
+            newParent?.Id,
+            RevisionSnapshots.Lookup(keys.Data, newParent?.Id)));
+    }
+
+    private async Task<Result<IReadOnlyList<RevisionChange>>> BuildCreatedChanges(
+        WorkItem item,
+        string projectKey,
+        WorkItemEntity? parent,
+        Guid statusId,
+        List<WorkItemField> values,
+        CancellationToken ct)
+    {
+        var statusNames = await LoadStatusNames([statusId], ct);
+        if (statusNames.HasError)
+        {
+            return Result.FromError<IReadOnlyList<RevisionChange>>(statusNames.Error);
+        }
+
+        var assigneeNames = await RevisionSnapshots.LoadUserNames([item.AssignedToId], userRepo, ct);
+        if (assigneeNames.HasError)
+        {
+            return Result.FromError<IReadOnlyList<RevisionChange>>(assigneeNames.Error);
+        }
+
+        var fieldLabels = await RevisionSnapshots.LoadFieldRefLabels(values, tplFieldOptionRepo, userRepo, ct);
+        if (fieldLabels.HasError)
+        {
+            return Result.FromError<IReadOnlyList<RevisionChange>>(fieldLabels.Error);
+        }
+
+        var changes = new List<RevisionChange> { new(WorkItemRevisionProperty.Title, null, null, null, item.Title) };
+
+        if (item.Description is not null)
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Description, null, null, null, item.Description));
+        }
+
+        if (item.Points is not null)
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Points, null, null, null, RevisionSnapshots.Points(item.Points)));
+        }
+
+        if (item.AssignedToId is not null)
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.AssignedTo, null, null, item.AssignedToId, RevisionSnapshots.Lookup(assigneeNames.Data, item.AssignedToId)));
+        }
+
+        changes.Add(new RevisionChange(WorkItemRevisionProperty.Status, null, null, statusId, RevisionSnapshots.Lookup(statusNames.Data, statusId)));
+
+        if (parent is not null)
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Parent, null, null, parent.Id, RevisionSnapshots.ItemKey(projectKey, parent.Number)));
+        }
+
+        changes.AddRange(values.Select(v => RevisionSnapshots.FieldChange(v.FieldId, null, v, fieldLabels.Data)));
+
+        return Result.Ok<IReadOnlyList<RevisionChange>>(changes);
+    }
+
+    /// <summary>One change per property whose value differs from <paramref name="existing"/>'s.</summary>
+    private async Task<Result<IReadOnlyList<RevisionChange>>> BuildUpdatedChanges(
+        WorkItem existing,
+        string title,
+        string? description,
+        decimal? points,
+        Guid? assignedToId,
+        CancellationToken ct)
+    {
+        var changes = new List<RevisionChange>();
+
+        if (!string.Equals(existing.Title, title, StringComparison.Ordinal))
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Title, null, existing.Title, null, title));
+        }
+
+        if (!string.Equals(existing.Description, description, StringComparison.Ordinal))
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Description, null, existing.Description, null, description));
+        }
+
+        if (existing.Points != points)
+        {
+            changes.Add(new RevisionChange(WorkItemRevisionProperty.Points, null, RevisionSnapshots.Points(existing.Points), null, RevisionSnapshots.Points(points)));
+        }
+
+        if (existing.AssignedToId != assignedToId)
+        {
+            var names = await RevisionSnapshots.LoadUserNames([existing.AssignedToId, assignedToId], userRepo, ct);
+            if (names.HasError)
+            {
+                return Result.FromError<IReadOnlyList<RevisionChange>>(names.Error);
+            }
+
+            changes.Add(new RevisionChange(
+                WorkItemRevisionProperty.AssignedTo,
+                existing.AssignedToId,
+                RevisionSnapshots.Lookup(names.Data, existing.AssignedToId),
+                assignedToId,
+                RevisionSnapshots.Lookup(names.Data, assignedToId)));
+        }
+
+        return Result.Ok<IReadOnlyList<RevisionChange>>(changes);
+    }
+
+    private async Task<Result<IReadOnlyDictionary<Guid, string>>> LoadStatusNames(IEnumerable<Guid> statusIds, CancellationToken ct)
+    {
+        var ids = statusIds.ToHashSet();
+        var statuses = await statusRepo.GetManyByExpression(s => ids.Contains(s.Id), ct);
+
+        return statuses.HasError
+            ? Result.FromError<IReadOnlyDictionary<Guid, string>>(new UnexpectedError())
+            : Result.Ok<IReadOnlyDictionary<Guid, string>>(statuses.Data.ToDictionary(s => s.Id, s => s.Name));
+    }
+
+    /// <summary>An item update that matched no row means the item vanished after its existence pre-check.</summary>
+    private static Result MapItemUpdateError(Error error)
+        => error switch
+        {
+            UpdateOperationFailedError => Result.FromError(new WorkItemNotFoundError()),
+            _ => Result.FromError(new UnexpectedError()),
+        };
 
     private async Task<Result<bool>> WouldCreateCycle(Guid itemId, Guid newParentId, CancellationToken ct)
     {

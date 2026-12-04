@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json.Serialization;
 
+using EnsyInc.Loom.Api.Auth;
 using EnsyInc.Loom.Core.Config;
 using EnsyInc.Loom.DataAccess;
 using EnsyInc.Loom.Services;
@@ -63,7 +64,13 @@ internal static class BootstrappingExtensions
             => services.AddDefaultServices()
                 .AddDataAccess(config)
                 .AddApplicationServices()
-                .AddEntraAuthentication(config);
+                .AddEntraAuthentication(config)
+                .AddCurrentUserResolver();
+
+        private IServiceCollection AddCurrentUserResolver()
+            => services
+                .AddHttpContextAccessor()
+                .AddScoped<ICurrentUserResolver, CurrentUserResolver>();
 
         private IServiceCollection AddEntraAuthentication(IConfiguration config)
         {

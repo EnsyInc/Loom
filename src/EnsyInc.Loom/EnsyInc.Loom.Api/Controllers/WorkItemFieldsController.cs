@@ -1,3 +1,4 @@
+using EnsyInc.Loom.Api.Auth;
 using EnsyInc.Loom.Api.Exceptions;
 using EnsyInc.Loom.Api.Models;
 using EnsyInc.Loom.Api.Models.Mappers;
@@ -18,6 +19,7 @@ namespace EnsyInc.Loom.Api.Controllers;
 [Produces("application/json")]
 public sealed class WorkItemFieldsController(
     IWorkItemFieldsService fieldsService,
+    ICurrentUserResolver currentUserResolver,
     IValidator<SetWorkItemFieldValueRequest> setFieldValueValidator)
     : ControllerBase
 {
@@ -64,8 +66,14 @@ public sealed class WorkItemFieldsController(
     {
         await setFieldValueValidator.ValidateAndThrowAsync(request, ct);
 
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
         var value = request.ToCoreModel(workItemId, fieldId);
-        var result = await fieldsService.SetFieldValue(value, ct);
+        var result = await fieldsService.SetFieldValue(value, currentUserId.Data, ct);
 
         return result switch
         {
@@ -93,7 +101,13 @@ public sealed class WorkItemFieldsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteFieldValue(Guid workItemId, Guid fieldId, CancellationToken ct)
     {
-        var result = await fieldsService.DeleteFieldValue(workItemId, fieldId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await fieldsService.DeleteFieldValue(workItemId, fieldId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -122,7 +136,13 @@ public sealed class WorkItemFieldsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
-        var result = await fieldsService.AddMultiOptionValue(workItemId, fieldId, optionId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await fieldsService.AddMultiOptionValue(workItemId, fieldId, optionId, currentUserId.Data, ct);
 
         return result switch
         {
@@ -142,14 +162,22 @@ public sealed class WorkItemFieldsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The option is deselected (or already was).</response>
     /// <response code="400">The field is required and this is its last selected option.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}/options/{optionId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
-        var result = await fieldsService.RemoveMultiOptionValue(workItemId, fieldId, optionId, ct);
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await fieldsService.RemoveMultiOptionValue(workItemId, fieldId, optionId, currentUserId.Data, ct);
 
         return result switch
         {
