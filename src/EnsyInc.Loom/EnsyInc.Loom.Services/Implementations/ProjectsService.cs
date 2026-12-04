@@ -33,6 +33,21 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
     public Task<Result<Project>> GetProject(Caller caller, Guid id, CancellationToken ct)
         => GetProjectRequiring(caller, id, ProjectRole.Viewer, ct);
 
+    public async Task<Result<IReadOnlyDictionary<Guid, string>>> GetProjectKeys(IEnumerable<Guid> projectIds, CancellationToken ct)
+    {
+        var ids = projectIds.ToHashSet();
+        if (ids.Count == 0)
+        {
+            return Result.Ok<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
+        }
+
+        var projects = await projectRepo.GetManyByExpression(p => ids.Contains(p.Id), ct);
+
+        return projects.HasError
+            ? Result.FromError<IReadOnlyDictionary<Guid, string>>(new UnexpectedError())
+            : Result.Ok<IReadOnlyDictionary<Guid, string>>(projects.Data.ToDictionary(p => p.Id, p => p.Key));
+    }
+
     public async Task<Result<Project>> CreateProject(Caller caller, Project project, CancellationToken ct)
     {
         ProjectEntity? created = null;

@@ -244,21 +244,21 @@ public sealed class SavedQueriesController(
 
         return result switch
         {
-            { HasError: false } => Ok(new QueryWorkItemsResponse(await ToResponses(caller.Data, result.Data.Items, ct), result.Data.Total, offset, limit, result.Data.Warnings)),
+            { HasError: false } => Ok(new QueryWorkItemsResponse(await ToResponses(result.Data.Items, ct), result.Data.Total, offset, limit, result.Data.Warnings)),
             { HasError: true, Error: SavedQueryNotFoundError } => NotFound(ErrorResponses.SavedQueryNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
     }
 
-    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(Caller caller, IEnumerable<WorkItem> items, CancellationToken ct)
+    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(caller, ct);
-        if (projectsResult.HasError)
+        var itemList = items.ToList();
+        var keysResult = await projectsService.GetProjectKeys(itemList.Select(i => i.ProjectId), ct);
+        if (keysResult.HasError)
         {
             throw new UnhandledResultErrorException();
         }
 
-        var projectsById = projectsResult.Data.ToDictionary(p => p.Id);
-        return items.Select(i => i.ToPublicModel(projectsById[i.ProjectId].Key)).ToList();
+        return itemList.Select(i => i.ToPublicModel(keysResult.Data[i.ProjectId])).ToList();
     }
 }

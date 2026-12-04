@@ -69,7 +69,7 @@ public sealed class WorkItemsController(
 
         return result switch
         {
-            { HasError: false } => Ok(new GetWorkItemsResponse(await ToResponses(caller.Data, result.Data, ct))),
+            { HasError: false } => Ok(new GetWorkItemsResponse(await ToResponses(result.Data, ct))),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -351,15 +351,15 @@ public sealed class WorkItemsController(
         return item.ToPublicModel(projectResult.Data.Key);
     }
 
-    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(Caller caller, IEnumerable<WorkItem> items, CancellationToken ct)
+    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(caller, ct);
-        if (projectsResult.HasError)
+        var itemList = items.ToList();
+        var keysResult = await projectsService.GetProjectKeys(itemList.Select(i => i.ProjectId), ct);
+        if (keysResult.HasError)
         {
             throw new UnhandledResultErrorException();
         }
 
-        var projectsById = projectsResult.Data.ToDictionary(p => p.Id);
-        return items.Select(i => i.ToPublicModel(projectsById[i.ProjectId].Key));
+        return itemList.Select(i => i.ToPublicModel(keysResult.Data[i.ProjectId]));
     }
 }
