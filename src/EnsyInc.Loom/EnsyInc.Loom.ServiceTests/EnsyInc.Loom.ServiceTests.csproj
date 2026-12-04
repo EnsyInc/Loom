@@ -22,6 +22,8 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <PackageReference Include="WireMock.Net" />
     <PackageReference Include="Scriban.Signed" />
+    <!-- Overrides the vulnerable 2.3.0 that WireMock.Net pulls in transitively (GHSA-6527-9fp8-r4x6). -->
+    <PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
