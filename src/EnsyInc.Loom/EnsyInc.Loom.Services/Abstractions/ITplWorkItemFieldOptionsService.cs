@@ -13,13 +13,13 @@ public interface ITplWorkItemFieldOptionsService
     /// <see cref="WorkItemFieldDataType.Option"/> or
     /// <see cref="WorkItemFieldDataType.MultiOption"/> field.
     /// </summary>
-    public Task<Result<TplWorkItemFieldOption>> CreateOption(TplWorkItemFieldOption option, CancellationToken ct);
+    public Task<Result<TplWorkItemFieldOption>> CreateOption(Caller caller, TplWorkItemFieldOption option, CancellationToken ct);
 
     /// <summary>
     /// Updates the option's label and rank. Its value is immutable after
     /// creation.
     /// </summary>
-    public Task<Result<TplWorkItemFieldOption>> UpdateOption(Guid id, string label, int rank, CancellationToken ct);
+    public Task<Result<TplWorkItemFieldOption>> UpdateOption(Caller caller, Guid id, string label, int rank, CancellationToken ct);
 
-    public Task<Result> SoftDeleteOption(Guid id, CancellationToken ct);
+    public Task<Result> SoftDeleteOption(Caller caller, Guid id, CancellationToken ct);
 }

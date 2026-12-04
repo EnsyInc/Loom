@@ -34,7 +34,7 @@ public sealed class WorkItemRelTypesServiceTests
         _relTypeRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemRelTypeEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateRelType(entity.ToCoreModel() with { Name = "renamed" }, CancellationToken.None);
+        var result = await _sut.UpdateRelType(TestCallers.SiteAdmin, entity.ToCoreModel() with { Name = "renamed" }, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemRelTypeNotFoundError>(result.Error);

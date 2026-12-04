@@ -41,8 +41,13 @@ internal sealed class TplWorkItemsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItem>> CreateType(TplWorkItem type, CancellationToken ct)
+    public async Task<Result<TplWorkItem>> CreateType(Caller caller, TplWorkItem type, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItem>(new ForbiddenError());
+        }
+
         var toInsert = type with { InitialStatusId = null };
         var result = await typeRepo.Insert(toInsert.ToEntityModel(), ct);
 
@@ -58,8 +63,13 @@ internal sealed class TplWorkItemsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItem>> UpdateType(TplWorkItem type, CancellationToken ct)
+    public async Task<Result<TplWorkItem>> UpdateType(Caller caller, TplWorkItem type, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItem>(new ForbiddenError());
+        }
+
         var existing = await GetType(type.Id, ct);
         if (existing.HasError)
         {
@@ -85,8 +95,13 @@ internal sealed class TplWorkItemsService(
         return Result.Ok(existing.Data with { Name = type.Name, IconUrl = type.IconUrl, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result<TplWorkItem>> SetInitialStatus(Guid typeId, Guid statusId, CancellationToken ct)
+    public async Task<Result<TplWorkItem>> SetInitialStatus(Caller caller, Guid typeId, Guid statusId, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItem>(new ForbiddenError());
+        }
+
         var existing = await GetType(typeId, ct);
         if (existing.HasError)
         {
@@ -118,7 +133,12 @@ internal sealed class TplWorkItemsService(
         return Result.Ok(existing.Data with { InitialStatusId = statusId, UpdatedAt = DateTime.UtcNow });
     }
 
-    public Task<Result> SoftDeleteType(Guid id, CancellationToken ct)
+    public Task<Result> SoftDeleteType(Caller caller, Guid id, CancellationToken ct)
+        => caller.IsSiteAdmin
+            ? SoftDeleteTypeInTransaction(id, ct)
+            : Task.FromResult(Result.FromError(new ForbiddenError()));
+
+    private Task<Result> SoftDeleteTypeInTransaction(Guid id, CancellationToken ct)
         => unitOfWork.RunInTransaction(async () =>
         {
             var usages = await projectTypeRepo.GetManyByExpression(l => l.TypeId == id, ct);

@@ -10,9 +10,9 @@ public interface IWorkItemRelTypesService
 
     public Task<Result<WorkItemRelType>> GetRelType(Guid id, CancellationToken ct);
 
-    public Task<Result<WorkItemRelType>> CreateRelType(WorkItemRelType relType, CancellationToken ct);
+    public Task<Result<WorkItemRelType>> CreateRelType(Caller caller, WorkItemRelType relType, CancellationToken ct);
 
-    public Task<Result<WorkItemRelType>> UpdateRelType(WorkItemRelType relType, CancellationToken ct);
+    public Task<Result<WorkItemRelType>> UpdateRelType(Caller caller, WorkItemRelType relType, CancellationToken ct);
 
-    public Task<Result> SoftDeleteRelType(Guid id, CancellationToken ct);
+    public Task<Result> SoftDeleteRelType(Caller caller, Guid id, CancellationToken ct);
 }

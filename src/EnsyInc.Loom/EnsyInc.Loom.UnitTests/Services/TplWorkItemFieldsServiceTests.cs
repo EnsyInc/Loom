@@ -46,7 +46,7 @@ public sealed class TplWorkItemFieldsServiceTests
         _fieldRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<TplWorkItemFieldEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateField(entity.Id, "New Label", true, "42", CancellationToken.None);
+        var result = await _sut.UpdateField(TestCallers.SiteAdmin, entity.Id, "New Label", true, "42", CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<TplWorkItemFieldNotFoundError>(result.Error);

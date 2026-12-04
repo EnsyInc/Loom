@@ -32,8 +32,13 @@ internal sealed class WorkItemTypeStatusesService(
             : Result.Ok(statuses.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result> AddStatusToType(Guid typeId, Guid statusId, CancellationToken ct)
+    public async Task<Result> AddStatusToType(Caller caller, Guid typeId, Guid statusId, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var typeResult = await typeRepo.GetById(typeId, ct);
         if (typeResult.HasError)
         {
@@ -80,8 +85,13 @@ internal sealed class WorkItemTypeStatusesService(
         return Result.Ok();
     }
 
-    public async Task<Result> RemoveStatusFromType(Guid typeId, Guid statusId, CancellationToken ct)
+    public async Task<Result> RemoveStatusFromType(Caller caller, Guid typeId, Guid statusId, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var existingLink = await typeStatusRepo.GetManyByExpression(l => l.TypeId == typeId && l.StatusId == statusId, ct);
         if (existingLink.HasError)
         {

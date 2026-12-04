@@ -10,9 +10,9 @@ public interface ITplWorkItemStatusesService
 
     public Task<Result<TplWorkItemStatus>> GetStatus(Guid id, CancellationToken ct);
 
-    public Task<Result<TplWorkItemStatus>> CreateStatus(TplWorkItemStatus status, CancellationToken ct);
+    public Task<Result<TplWorkItemStatus>> CreateStatus(Caller caller, TplWorkItemStatus status, CancellationToken ct);
 
-    public Task<Result<TplWorkItemStatus>> UpdateStatus(TplWorkItemStatus status, CancellationToken ct);
+    public Task<Result<TplWorkItemStatus>> UpdateStatus(Caller caller, TplWorkItemStatus status, CancellationToken ct);
 
-    public Task<Result> SoftDeleteStatus(Guid id, CancellationToken ct);
+    public Task<Result> SoftDeleteStatus(Caller caller, Guid id, CancellationToken ct);
 }

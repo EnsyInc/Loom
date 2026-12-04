@@ -20,8 +20,13 @@ internal sealed class TplWorkItemFieldOptionsService(ITplWorkItemFieldOptionRepo
             : Result.Ok(result.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<TplWorkItemFieldOption>> CreateOption(TplWorkItemFieldOption option, CancellationToken ct)
+    public async Task<Result<TplWorkItemFieldOption>> CreateOption(Caller caller, TplWorkItemFieldOption option, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemFieldOption>(new ForbiddenError());
+        }
+
         var fieldResult = await fieldRepo.GetById(option.FieldId, ct);
         if (fieldResult.HasError)
         {
@@ -51,8 +56,13 @@ internal sealed class TplWorkItemFieldOptionsService(ITplWorkItemFieldOptionRepo
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItemFieldOption>> UpdateOption(Guid id, string label, int rank, CancellationToken ct)
+    public async Task<Result<TplWorkItemFieldOption>> UpdateOption(Caller caller, Guid id, string label, int rank, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemFieldOption>(new ForbiddenError());
+        }
+
         var existingResult = await optionRepo.GetById(id, ct);
         if (existingResult.HasError)
         {
@@ -81,8 +91,13 @@ internal sealed class TplWorkItemFieldOptionsService(ITplWorkItemFieldOptionRepo
         return Result.Ok(existingResult.Data.ToCoreModel() with { Label = label, Rank = rank, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result> SoftDeleteOption(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteOption(Caller caller, Guid id, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var result = await optionRepo.SoftDelete(id, ct);
 
         if (result.HasError)

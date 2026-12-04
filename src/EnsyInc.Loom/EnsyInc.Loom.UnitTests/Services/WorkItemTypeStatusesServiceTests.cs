@@ -47,7 +47,7 @@ public sealed class WorkItemTypeStatusesServiceTests
         _typeStatusRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemTypeStatusEntity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<WorkItemTypeStatusEntity>(new UniqueConstraintViolationError(new InvalidOperationException())));
 
-        var result = await _sut.AddStatusToType(typeId, statusId, CancellationToken.None);
+        var result = await _sut.AddStatusToType(TestCallers.SiteAdmin, typeId, statusId, CancellationToken.None);
 
         Assert.False(result.HasError);
     }

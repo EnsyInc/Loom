@@ -12,7 +12,7 @@ public interface IWorkItemTypeStatusesService
     /// Opts a work item type into a status. Idempotent — adding a status the
     /// type already uses is a no-op.
     /// </summary>
-    public Task<Result> AddStatusToType(Guid typeId, Guid statusId, CancellationToken ct);
+    public Task<Result> AddStatusToType(Caller caller, Guid typeId, Guid statusId, CancellationToken ct);
 
     /// <summary>
     /// Removes a status from a work item type. Idempotent — removing a
@@ -20,5 +20,5 @@ public interface IWorkItemTypeStatusesService
     /// type's initial status, or if any <see cref="StatusTransition"/> for
     /// the type still references it.
     /// </summary>
-    public Task<Result> RemoveStatusFromType(Guid typeId, Guid statusId, CancellationToken ct);
+    public Task<Result> RemoveStatusFromType(Caller caller, Guid typeId, Guid statusId, CancellationToken ct);
 }

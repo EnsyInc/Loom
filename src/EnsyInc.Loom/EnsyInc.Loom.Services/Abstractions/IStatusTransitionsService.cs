@@ -13,7 +13,7 @@ public interface IStatusTransitionsService
     /// workflow. Both statuses must already be ones the type uses (see
     /// <see cref="IWorkItemTypeStatusesService.AddStatusToType"/>).
     /// </summary>
-    public Task<Result<StatusTransition>> CreateTransition(StatusTransition transition, CancellationToken ct);
+    public Task<Result<StatusTransition>> CreateTransition(Caller caller, StatusTransition transition, CancellationToken ct);
 
-    public Task<Result> SoftDeleteTransition(Guid id, CancellationToken ct);
+    public Task<Result> SoftDeleteTransition(Caller caller, Guid id, CancellationToken ct);
 }

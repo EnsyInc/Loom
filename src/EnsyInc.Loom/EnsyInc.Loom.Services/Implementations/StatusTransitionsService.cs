@@ -23,8 +23,13 @@ internal sealed class StatusTransitionsService(
             : Result.Ok(result.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<StatusTransition>> CreateTransition(StatusTransition transition, CancellationToken ct)
+    public async Task<Result<StatusTransition>> CreateTransition(Caller caller, StatusTransition transition, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<StatusTransition>(new ForbiddenError());
+        }
+
         if (transition.FromStatusId == transition.ToStatusId)
         {
             return Result.FromError<StatusTransition>(new SameStatusTransitionError());
@@ -67,8 +72,13 @@ internal sealed class StatusTransitionsService(
         return Result.Ok(insertResult.Data.ToCoreModel());
     }
 
-    public async Task<Result> SoftDeleteTransition(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteTransition(Caller caller, Guid id, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var result = await transitionRepo.SoftDelete(id, ct);
 
         if (result.HasError)

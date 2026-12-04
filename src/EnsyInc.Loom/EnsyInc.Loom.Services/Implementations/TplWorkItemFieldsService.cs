@@ -39,8 +39,13 @@ internal sealed class TplWorkItemFieldsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItemField>> CreateField(TplWorkItemField field, CancellationToken ct)
+    public async Task<Result<TplWorkItemField>> CreateField(Caller caller, TplWorkItemField field, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemField>(new ForbiddenError());
+        }
+
         var typeResult = await typeRepo.GetById(field.TypeId, ct);
         if (typeResult.HasError)
         {
@@ -65,8 +70,13 @@ internal sealed class TplWorkItemFieldsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItemField>> UpdateField(Guid id, string label, bool required, string? defaultValue, CancellationToken ct)
+    public async Task<Result<TplWorkItemField>> UpdateField(Caller caller, Guid id, string label, bool required, string? defaultValue, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemField>(new ForbiddenError());
+        }
+
         var existing = await GetField(id, ct);
         if (existing.HasError)
         {
@@ -92,8 +102,13 @@ internal sealed class TplWorkItemFieldsService(
         return Result.Ok(existing.Data with { Label = label, Required = required, DefaultValue = defaultValue, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result> SoftDeleteField(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteField(Caller caller, Guid id, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var usages = await fieldOptionRepo.GetManyByExpression(o => o.FieldId == id, ct);
         if (usages.HasError)
         {

@@ -44,7 +44,7 @@ public sealed class TplWorkItemStatusesServiceTests
         _statusRepoMock.Setup(r => r.Update(status.Id, It.IsAny<Action<EntityUpdates<TplWorkItemStatusEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateStatus(status, CancellationToken.None);
+        var result = await _sut.UpdateStatus(TestCallers.SiteAdmin, status, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<TplWorkItemStatusNotFoundError>(result.Error);

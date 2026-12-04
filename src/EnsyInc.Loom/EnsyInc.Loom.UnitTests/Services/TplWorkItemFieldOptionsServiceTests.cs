@@ -43,7 +43,7 @@ public sealed class TplWorkItemFieldOptionsServiceTests
         _optionRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<TplWorkItemFieldOptionEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateOption(entity.Id, "Very High", 5, CancellationToken.None);
+        var result = await _sut.UpdateOption(TestCallers.SiteAdmin, entity.Id, "Very High", 5, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<TplWorkItemFieldOptionNotFoundError>(result.Error);
