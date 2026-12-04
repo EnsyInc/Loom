@@ -2,7 +2,7 @@
 
 Backend for Loom, a schema-driven work tracker: work item types, statuses, and relationships are data the user defines, not hardcoded concepts. It is **single-tenant** — there is no organization/tenant concept. See [docs/high-level-design.md](docs/high-level-design.md) for the design.
 
-**Implemented:** `Project` (CRUD at `/projects`), end to end — entity, repo, service, controller, migration, tests. **Designed but not built:** work item types, work items, relationships, sprints, saved queries, Microsoft Entra ID auth, and the MCP layer.
+Build-out follows the phases in [docs/work-breakdown.md](docs/work-breakdown.md). **Implemented** (end to end — entity, repo, service, controller, migration, tests): `Project` (phase 0), work item type templates — statuses, types, project opt-in, type workflows/transitions, fields and options (phase 1), Microsoft Entra ID authentication with `User` upsert-on-login and `GET /users/me` (phase 2), and work items core — `WorkItem` CRUD with per-project numbering, status transitions, parent/child, custom field values, and `GET /work-items` filtering (phase 3). **Designed but not built:** relationships, history, sprints, saved queries, permissions (authorization beyond "is signed in"), and the MCP layer.
 
 Loom is modeled on the sibling repo `../Enclave` (EnsyInc.Enclave). When unsure how something should be done, look at how Enclave does it — but copy its conventions, not its domain.
 
@@ -57,7 +57,9 @@ dotnet test src/EnsyInc.Loom/EnsyInc.Loom.UnitTests/EnsyInc.Loom.UnitTests.cspro
 dotnet test src/EnsyInc.Loom/EnsyInc.Loom.ServiceTests/EnsyInc.Loom.ServiceTests.csproj
 ```
 
-ServiceTests need SQL Server on `localhost:1433` with migrations applied and the Api running at `ApiBaseUrl` (default `https://localhost:7088`, overridable via an `ApiBaseUrl` environment variable). `docker compose up --build` provides all of it.
+ServiceTests need SQL Server on `localhost:1433` with migrations applied and the Api running at `ApiBaseUrl` (default `https://localhost:7088`, overridable via an `ApiBaseUrl` environment variable). They authenticate against a WireMock-based mock Entra issuer the test process hosts on `localhost:5998`, so the Api must be started with `Entra__Authority=http://localhost:5998/testing-auth` and `Entra__Audience=loom-service-tests` (plus any `Entra__TenantId`), the same as CI's `service-tests` job.
+
+The `api` container from `docker compose` can't reach that mock issuer, so for ServiceTests use compose only for `db` + `migrations` (`docker compose up --build -d`, then `docker compose stop api`) and run the Api as a bare `dotnet run` process with the env above. If the Api then fails every db call (and so every authenticated request returns 401, because user provisioning on login fails), `localhost` may be resolving to `::1`, which Docker Desktop doesn't always forward — override `Db__ConnectionString` with `Server=127.0.0.1,1433;...` for that run.
 
 ## Build
 
@@ -81,6 +83,10 @@ CI (`.github/workflows/ci.yml`, adapted from Enclave's) runs on push/PR to `main
 - `sonar.exclusions` excludes `**/*.slnx`, `**/Migrations/*.cs` (EF-generated migration/designer/snapshot files), and `.github/**`.
 - Requires a `SONAR_TOKEN` repository secret and a SonarCloud project `EnsyInc_Loom` whose "main branch" is `main`.
 
-## Not in place yet
+## Auth
 
-There is no auth. Add it deliberately rather than assuming it exists.
+All controllers are `[Authorize]` (Microsoft Entra ID JWT bearer); a `User` row is provisioned on first sign-in. There is **no authorization** yet — any signed-in user can do anything. Roles/permissions are phase 8; add them deliberately rather than assuming they exist.
+
+## Dependency audit
+
+NuGet audit warnings are errors, so a newly published advisory against a *transitive* package breaks restore (locally, in Docker, and in CI) without any code change. Fix it by adding a direct `PackageReference` to a patched version (version in `Directory.Packages.props`) in the lowest project that pulls it in, with a comment naming the advisory — see `Scriban.Signed`/`Microsoft.AspNetCore.WebUtilities` in ServiceTests and `System.Security.Cryptography.Pkcs` in DataAccess.

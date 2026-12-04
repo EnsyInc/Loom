@@ -110,7 +110,7 @@ Phase 8, not here.
 
 ---
 
-## Phase 3 — Work items core
+## Phase 3 — Work items core (done)
 
 **Depends on:** Phase 1 (type/status/field definitions), Phase 2 (`User`
 for `createdById`/`assignedToId`).
