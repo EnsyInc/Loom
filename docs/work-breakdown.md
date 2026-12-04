@@ -163,7 +163,13 @@ for `createdById`/`assignedToId`).
 
 ---
 
-## Phase 4 — Relationships
+## Phase 4 — Relationships (done)
+
+Built as `/relationship-types` (global CRUD) and `/work-items/{id}/links`
+(list / link / unlink, labeled from the requesting item's side). Open
+question 5 resolved as "any pair". Beyond the plan below: deleting a work item
+removes its links, a relationship type can't be deleted while links use it,
+and it can't switch symmetric ↔ directional while links use it.
 
 **Depends on:** Phase 3 (`WorkItem` must exist).
 

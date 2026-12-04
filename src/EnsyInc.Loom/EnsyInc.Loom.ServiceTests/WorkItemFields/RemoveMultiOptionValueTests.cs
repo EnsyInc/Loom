@@ -64,6 +64,57 @@ public sealed class RemoveMultiOptionValueTests(ApiFixture fixture) : WorkItemsA
     }
 
     [Fact]
+    public async Task RemoveMultiOptionValue_LastOptionOfRequiredField_ReturnsBadRequestAndKeepsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (project, type, _, _) = await CreateReadyProjectAndType(ct);
+        var field = await CreateField(type.Id, $"labels-{Guid.NewGuid()}", WorkItemFieldDataType.MultiOption, required: true, defaultValue: null, ct);
+        var option = await CreateOption(field.Id, $"opt-{Guid.NewGuid()}", 1, ct);
+        var item = await CreateWorkItem(
+            project.Id,
+            type.Id,
+            "An item",
+            fieldValues: [new WorkItemFieldValueRequest(field.Id, null, null, null, null, option.Id, null)],
+            ct: ct);
+
+        var response = await Fixture.Client.DeleteAsync($"/work-items/{item.Id}/fields/{field.Id}/options/{option.Id}", ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("RequiredFieldCannotBeCleared", error!.ErrorCode);
+        var listResponse = await Fixture.Client.GetAsync($"/work-items/{item.Id}/fields", ct);
+        var list = await listResponse.Content.ReadFromJsonAsync<GetWorkItemFieldValuesResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal(option.Id, Assert.Single(list!.FieldValues).ValueOptionId);
+    }
+
+    [Fact]
+    public async Task RemoveMultiOptionValue_OneOfTwoOptionsOfRequiredField_Deselects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (project, type, _, _) = await CreateReadyProjectAndType(ct);
+        var field = await CreateField(type.Id, $"labels-{Guid.NewGuid()}", WorkItemFieldDataType.MultiOption, required: true, defaultValue: null, ct);
+        var optionA = await CreateOption(field.Id, $"opt-a-{Guid.NewGuid()}", 1, ct);
+        var optionB = await CreateOption(field.Id, $"opt-b-{Guid.NewGuid()}", 2, ct);
+        var item = await CreateWorkItem(
+            project.Id,
+            type.Id,
+            "An item",
+            fieldValues:
+            [
+                new WorkItemFieldValueRequest(field.Id, null, null, null, null, optionA.Id, null),
+                new WorkItemFieldValueRequest(field.Id, null, null, null, null, optionB.Id, null),
+            ],
+            ct: ct);
+
+        var response = await Fixture.Client.DeleteAsync($"/work-items/{item.Id}/fields/{field.Id}/options/{optionA.Id}", ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var listResponse = await Fixture.Client.GetAsync($"/work-items/{item.Id}/fields", ct);
+        var list = await listResponse.Content.ReadFromJsonAsync<GetWorkItemFieldValuesResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal(optionB.Id, Assert.Single(list!.FieldValues).ValueOptionId);
+    }
+
+    [Fact]
     public async Task RemoveMultiOptionValue_NoTokenOrBadToken_ReturnsUnauthorized()
     {
         var ct = TestContext.Current.CancellationToken;

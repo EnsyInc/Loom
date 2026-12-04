@@ -127,6 +127,27 @@ internal sealed class WorkItemFieldsService(
             return existing.Error is EntityNotFoundError<WorkItemFieldEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
+        var fieldResult = await tplFieldRepo.GetById(fieldId, ct);
+        if (fieldResult.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        if (fieldResult.Data.Required)
+        {
+            // A required MultiOption field must keep at least one selected option.
+            var selected = await fieldValueRepo.GetManyByExpression(f => f.WorkItemId == workItemId && f.FieldId == fieldId, ct);
+            if (selected.HasError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
+
+            if (selected.Data.Count() <= 1)
+            {
+                return Result.FromError(new RequiredFieldCannotBeClearedError(fieldId));
+            }
+        }
+
         var deleteResult = await fieldValueRepo.SoftDelete(existing.Data.Id, ct);
 
         return deleteResult.HasError
@@ -155,6 +176,11 @@ internal sealed class WorkItemFieldsService(
         if (existing.HasError)
         {
             return existing.Error is EntityNotFoundError<WorkItemFieldEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        if (contextCheck.Data.Required)
+        {
+            return Result.FromError(new RequiredFieldCannotBeClearedError(fieldId));
         }
 
         var deleteResult = await fieldValueRepo.SoftDelete(existing.Data.Id, ct);

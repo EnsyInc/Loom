@@ -21,7 +21,8 @@ namespace EnsyInc.Loom.UnitTests.Services;
 // - Update/TransitionStatus/SetParent: the update failing after a successful existence pre-check
 //   (the row vanishes in between).
 // - SetParent: an ancestor vanishing mid-walk during the cycle check.
-// - SoftDeleteWorkItem: orphaning a child failing after the item itself was deleted.
+// - SoftDeleteWorkItem: orphaning a child, or removing the item's links, failing after the item
+//   itself was deleted (so the transaction rolls the delete back).
 public sealed class WorkItemsServiceTests
 {
     private readonly Mock<IWorkItemRepo> _workItemRepoMock = new();
@@ -34,6 +35,7 @@ public sealed class WorkItemsServiceTests
     private readonly Mock<ITplWorkItemFieldOptionRepo> _tplFieldOptionRepoMock = new();
     private readonly Mock<IStatusTransitionRepo> _transitionRepoMock = new();
     private readonly Mock<IUserRepo> _userRepoMock = new();
+    private readonly Mock<IWorkItemRelRepo> _relRepoMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly WorkItemsService _sut;
 
@@ -66,6 +68,7 @@ public sealed class WorkItemsServiceTests
             _tplFieldOptionRepoMock.Object,
             _transitionRepoMock.Object,
             _userRepoMock.Object,
+            _relRepoMock.Object,
             _unitOfWorkMock.Object);
     }
 
@@ -260,6 +263,25 @@ public sealed class WorkItemsServiceTests
             .ReturnsAsync(Result.Ok<IEnumerable<WorkItemEntity>>([child]));
         _workItemRepoMock.Setup(r => r.Update(child.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
+
+        var result = await _sut.SoftDeleteWorkItem(id, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SoftDeleteWorkItem_RemovingLinksFails_ReturnsUnexpectedError()
+    {
+        var id = Guid.NewGuid();
+        _workItemRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok());
+        _workItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<WorkItemEntity>()));
+        _fieldValueRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<WorkItemFieldEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError<int>(new BulkDeleteOperationFailedError()));
+        _relRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError<int>(new UnexpectedError()));
 
         var result = await _sut.SoftDeleteWorkItem(id, CancellationToken.None);
 

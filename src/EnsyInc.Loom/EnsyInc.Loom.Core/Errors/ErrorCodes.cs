@@ -88,7 +88,25 @@ public static class ErrorCodes
     public const string FieldValueTypeMismatchError = "[FieldValueTypeMismatchError]";
     public const string OptionNotValidForFieldError = "[OptionNotValidForFieldError]";
     public const string RequiredFieldMissingValueError = "[RequiredFieldMissingValueError]";
+    public const string RequiredFieldCannotBeClearedError = "[RequiredFieldCannotBeClearedError]";
     public const string DuplicateFieldValueError = "[DuplicateFieldValueError]";
+
+    #endregion
+
+    #region WorkItemRelTypes
+
+    public const string WorkItemRelTypeNotFoundError = "[WorkItemRelTypeNotFoundError]";
+    public const string WorkItemRelTypeNameAlreadyExistsError = "[WorkItemRelTypeNameAlreadyExistsError]";
+    public const string WorkItemRelTypeInUseError = "[WorkItemRelTypeInUseError]";
+    public const string WorkItemRelTypeSymmetryLockedError = "[WorkItemRelTypeSymmetryLockedError]";
+
+    #endregion
+
+    #region WorkItemRels
+
+    public const string LinkTargetNotFoundError = "[LinkTargetNotFoundError]";
+    public const string WorkItemCannotLinkToItselfError = "[WorkItemCannotLinkToItselfError]";
+    public const string WorkItemLinkAlreadyExistsError = "[WorkItemLinkAlreadyExistsError]";
 
     #endregion
 }

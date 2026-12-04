@@ -21,6 +21,7 @@ internal sealed class WorkItemsService(
     ITplWorkItemFieldOptionRepo tplFieldOptionRepo,
     IStatusTransitionRepo transitionRepo,
     IUserRepo userRepo,
+    IWorkItemRelRepo relRepo,
     IUnitOfWork unitOfWork) : IWorkItemsService
 {
     public async Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, CancellationToken ct)
@@ -353,6 +354,14 @@ internal sealed class WorkItemsService(
             // Also removes the item's field values, which are meaningless without it.
             var fieldValuesResult = await fieldValueRepo.SoftDelete(f => f.WorkItemId == id, ct);
             if (fieldValuesResult.HasError && fieldValuesResult.Error is not BulkDeleteOperationFailedError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
+
+            // And its links on either end, so a dangling link can't keep its relationship type
+            // permanently blocked from deletion.
+            var linksResult = await relRepo.SoftDelete(r => r.SourceId == id || r.TargetId == id, ct);
+            if (linksResult.HasError && linksResult.Error is not BulkDeleteOperationFailedError)
             {
                 return Result.FromError(new UnexpectedError());
             }

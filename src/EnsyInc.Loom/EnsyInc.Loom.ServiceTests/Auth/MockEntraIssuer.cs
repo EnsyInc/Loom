@@ -1,12 +1,16 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 using Microsoft.IdentityModel.Tokens;
 
+using WireMock;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using WireMock.Types;
+using WireMock.Util;
 
 namespace EnsyInc.Loom.ServiceTests.Auth;
 
@@ -57,16 +61,27 @@ public sealed class MockEntraIssuer : IDisposable
     {
         _server = WireMockServer.Start(Port);
 
+        // jwks_uri is built from the address the discovery request came in on, so an Api that reaches this
+        // issuer some other way than localhost (e.g. from a container via host.docker.internal) can fetch
+        // the keys too. issuer stays fixed: it must match the tokens' iss whichever way it's reached.
         _server.Given(Request.Create().WithPath($"/{RoutePrefix}/.well-known/openid-configuration").UsingGet())
-            .RespondWith(Response.Create()
-                .WithStatusCode(200)
-                .WithHeader("Content-Type", "application/json")
-                .WithBodyAsJson(new
+            .RespondWith(Response.Create().WithCallback(request =>
+            {
+                var body = JsonSerializer.Serialize(new
                 {
                     issuer = Authority,
-                    jwks_uri = $"{Authority}/jwks",
+                    jwks_uri = $"{request.Origin}/{RoutePrefix}/jwks",
                     id_token_signing_alg_values_supported = new[] { SecurityAlgorithms.RsaSha256 },
-                }));
+                });
+
+                var response = new ResponseMessage
+                {
+                    StatusCode = 200,
+                    BodyData = new BodyData { BodyAsString = body, DetectedBodyType = BodyType.String },
+                };
+                response.AddHeader("Content-Type", "application/json");
+                return response;
+            }));
 
         var rsaParameters = _signingKey.Rsa.ExportParameters(false);
         var jwk = new

@@ -56,6 +56,37 @@ public abstract class WorkItemsApiTestBase(ApiFixture fixture) : WorkItemTemplat
         return body;
     }
 
+    /// <summary>Creates a relationship type. A null <paramref name="inverseName"/> makes it symmetric.</summary>
+    protected async Task<GetRelationshipTypeResponse> CreateRelationshipType(string name, string? inverseName, CancellationToken ct)
+    {
+        var response = await Fixture.Client.PostAsJsonAsync("/relationship-types", new CreateRelationshipTypeRequest(name, inverseName), ct);
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<GetRelationshipTypeResponse>(ApiFixture.JsonOptions, ct))!;
+        TrackCleanup(c => Fixture.Client.DeleteAsync($"/relationship-types/{body.Id}", c));
+        return body;
+    }
+
+    /// <summary>
+    /// Links <paramref name="sourceId"/> to <paramref name="targetId"/>. Always created after its type
+    /// and both items, so the reverse-order cleanup removes it before any of them.
+    /// </summary>
+    protected async Task<GetWorkItemLinkResponse> CreateLink(Guid sourceId, Guid relationshipTypeId, Guid targetId, CancellationToken ct)
+    {
+        var response = await Fixture.Client.PostAsJsonAsync($"/work-items/{sourceId}/links", new CreateWorkItemLinkRequest(relationshipTypeId, targetId), ct);
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<GetWorkItemLinkResponse>(ApiFixture.JsonOptions, ct))!;
+        TrackCleanup(c => Fixture.Client.DeleteAsync($"/work-items/{sourceId}/links/{body.Id}", c));
+        return body;
+    }
+
+    protected async Task<IReadOnlyList<GetWorkItemLinkResponse>> GetLinks(Guid workItemId, CancellationToken ct)
+    {
+        var response = await Fixture.Client.GetAsync($"/work-items/{workItemId}/links", ct);
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<GetWorkItemLinksResponse>(ApiFixture.JsonOptions, ct))!;
+        return body.Links.ToList();
+    }
+
     /// <summary>
     /// Creates a project and a work item type with two statuses (To Do -> In Progress, with To Do
     /// as the initial status and an allowed transition between them), opted into the project.

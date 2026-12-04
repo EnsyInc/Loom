@@ -57,6 +57,29 @@ public sealed class DeleteFieldValueTests(ApiFixture fixture) : WorkItemsApiTest
     }
 
     [Fact]
+    public async Task DeleteFieldValue_RequiredField_ReturnsBadRequestAndKeepsValue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (project, type, _, _) = await CreateReadyProjectAndType(ct);
+        var field = await CreateField(type.Id, $"priority-{Guid.NewGuid()}", WorkItemFieldDataType.Text, required: true, defaultValue: null, ct);
+        var item = await CreateWorkItem(
+            project.Id,
+            type.Id,
+            "An item",
+            fieldValues: [new WorkItemFieldValueRequest(field.Id, "High", null, null, null, null, null)],
+            ct: ct);
+
+        var response = await Fixture.Client.DeleteAsync($"/work-items/{item.Id}/fields/{field.Id}", ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("RequiredFieldCannotBeCleared", error!.ErrorCode);
+        var listResponse = await Fixture.Client.GetAsync($"/work-items/{item.Id}/fields", ct);
+        var list = await listResponse.Content.ReadFromJsonAsync<GetWorkItemFieldValuesResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal("High", Assert.Single(list!.FieldValues).ValueText);
+    }
+
+    [Fact]
     public async Task DeleteFieldValue_NoTokenOrBadToken_ReturnsUnauthorized()
     {
         var ct = TestContext.Current.CancellationToken;
