@@ -26,7 +26,7 @@ public sealed class ProjectWorkItemTypesServiceTests
 
     public ProjectWorkItemTypesServiceTests()
     {
-        _sut = new ProjectWorkItemTypesService(_projectTypeRepoMock.Object, _projectRepoMock.Object, _typeRepoMock.Object, _workItemRepoMock.Object);
+        _sut = new ProjectWorkItemTypesService(_projectTypeRepoMock.Object, _projectRepoMock.Object, _typeRepoMock.Object, _workItemRepoMock.Object, new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed class ProjectWorkItemTypesServiceTests
         _projectTypeRepoMock.Setup(r => r.Insert(It.IsAny<ProjectWorkItemTypeEntity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<ProjectWorkItemTypeEntity>(new UniqueConstraintViolationError(new InvalidOperationException())));
 
-        var result = await _sut.OptIn(projectId, typeId, CancellationToken.None);
+        var result = await _sut.OptIn(TestCallers.SiteAdmin, projectId, typeId, CancellationToken.None);
 
         Assert.False(result.HasError);
     }
@@ -57,7 +57,7 @@ public sealed class ProjectWorkItemTypesServiceTests
         _workItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<IEnumerable<WorkItemEntity>>(new UnexpectedError()));
 
-        var result = await _sut.OptOut(link.ProjectId, link.TypeId, CancellationToken.None);
+        var result = await _sut.OptOut(TestCallers.SiteAdmin, link.ProjectId, link.TypeId, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);

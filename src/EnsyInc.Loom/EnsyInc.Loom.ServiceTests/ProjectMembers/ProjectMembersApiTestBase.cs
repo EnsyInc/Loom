@@ -4,16 +4,17 @@ using System.Net.Http.Json;
 
 using EnsyInc.Loom.ServiceTests.Fixtures;
 using EnsyInc.Loom.ServiceTests.Models;
-using EnsyInc.Loom.ServiceTests.WorkItemTemplates;
+using EnsyInc.Loom.ServiceTests.WorkItems;
 
 namespace EnsyInc.Loom.ServiceTests.ProjectMembers;
 
 /// <summary>
 /// Shared setup for the project member tests: users without the site admin role (deleted on dispose), projects
 /// created as them (so they become its Admin), and sending requests as a given user. Projects are deleted on dispose
-/// by the default test user, a site admin.
+/// by the default test user, a site admin. Builds on <see cref="WorkItemsApiTestBase"/> so the permission tests can
+/// also set up work items.
 /// </summary>
-public abstract class ProjectMembersApiTestBase(ApiFixture fixture) : WorkItemTemplatesApiTestBase(fixture)
+public abstract class ProjectMembersApiTestBase(ApiFixture fixture) : WorkItemsApiTestBase(fixture)
 {
     /// <summary>A signed-in user without the site admin role: their id, and a bearer token to send requests as them.</summary>
     protected sealed record TestUser(Guid Id, string Token);

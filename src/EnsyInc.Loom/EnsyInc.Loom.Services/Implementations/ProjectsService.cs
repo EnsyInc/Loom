@@ -10,31 +10,28 @@ using EnsyNet.DataAccess.Abstractions.Errors;
 
 namespace EnsyInc.Loom.Services.Implementations;
 
-internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, ISavedQueryRepo savedQueryRepo, IProjectMemberRepo memberRepo, IUnitOfWork unitOfWork) : IProjectsService
+internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, ISavedQueryRepo savedQueryRepo, IProjectMemberRepo memberRepo, IUnitOfWork unitOfWork, ProjectAccess projectAccess) : IProjectsService
 {
-    public async Task<Result<IEnumerable<Project>>> ListProjects(CancellationToken ct)
+    public async Task<Result<IEnumerable<Project>>> ListProjects(Caller caller, CancellationToken ct)
     {
-        var result = await projectRepo.GetAll(ct);
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IEnumerable<Project>>(visibility.Error);
+        }
+
+        var visibleIds = visibility.Data.ProjectIds;
+        var result = visibility.Data.IsUnrestricted
+            ? await projectRepo.GetAll(ct)
+            : await projectRepo.GetManyByExpression(p => visibleIds.Contains(p.Id), ct);
+
         return result.HasError
             ? Result.FromError<IEnumerable<Project>>(new UnexpectedError())
             : Result.Ok(result.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<Project>> GetProject(Guid id, CancellationToken ct)
-    {
-        var result = await projectRepo.GetById(id, ct);
-
-        if (result.HasError)
-        {
-            return result.Error switch
-            {
-                EntityNotFoundError<ProjectEntity> => Result.FromError<Project>(new ProjectNotFoundError()),
-                _ => Result.FromError<Project>(new UnexpectedError()),
-            };
-        }
-
-        return Result.Ok(result.Data.ToCoreModel());
-    }
+    public Task<Result<Project>> GetProject(Caller caller, Guid id, CancellationToken ct)
+        => GetProjectRequiring(caller, id, ProjectRole.Viewer, ct);
 
     public async Task<Result<Project>> CreateProject(Caller caller, Project project, CancellationToken ct)
     {
@@ -78,9 +75,9 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
         return Result.Ok(created!.ToCoreModel());
     }
 
-    public async Task<Result<Project>> UpdateProject(Guid id, string name, CancellationToken ct)
+    public async Task<Result<Project>> UpdateProject(Caller caller, Guid id, string name, CancellationToken ct)
     {
-        var existing = await GetProject(id, ct);
+        var existing = await GetProjectRequiring(caller, id, ProjectRole.Admin, ct);
         if (existing.HasError)
         {
             return Result.FromError<Project>(existing.Error);
@@ -100,7 +97,25 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
         return Result.Ok(existing.Data with { Name = name, UpdatedAt = DateTime.UtcNow });
     }
 
-    public Task<Result> SoftDeleteProject(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteProject(Caller caller, Guid id, CancellationToken ct)
+    {
+        // Already gone means there's nothing to delete (deletes are idempotent).
+        var existing = await projectRepo.GetById(id, ct);
+        if (existing.HasError)
+        {
+            return existing.Error is EntityNotFoundError<ProjectEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        var access = await projectAccess.RequireAdmin(caller, id, ct);
+        if (access.HasError)
+        {
+            return access;
+        }
+
+        return await DeleteProjectAndDependents(id, ct);
+    }
+
+    private Task<Result> DeleteProjectAndDependents(Guid id, CancellationToken ct)
         => unitOfWork.RunInTransaction(async () =>
         {
             var result = await projectRepo.SoftDelete(id, ct);
@@ -143,6 +158,30 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
                 ? Result.FromError(new UnexpectedError())
                 : Result.Ok();
         }, ct);
+
+    /// <summary>
+    /// Loads the project, then checks the caller has at least <paramref name="required"/> in it. A missing
+    /// project and one the caller can't see both fail with <see cref="ProjectNotFoundError"/>.
+    /// </summary>
+    private async Task<Result<Project>> GetProjectRequiring(Caller caller, Guid id, ProjectRole required, CancellationToken ct)
+    {
+        var result = await projectRepo.GetById(id, ct);
+
+        if (result.HasError)
+        {
+            return result.Error switch
+            {
+                EntityNotFoundError<ProjectEntity> => Result.FromError<Project>(new ProjectNotFoundError()),
+                _ => Result.FromError<Project>(new UnexpectedError()),
+            };
+        }
+
+        var access = await projectAccess.Require(caller, id, required, ct);
+
+        return access.HasError
+            ? Result.FromError<Project>(access.Error)
+            : Result.Ok(result.Data.ToCoreModel());
+    }
 
     private async Task<Result<Project>> BuildKeyAlreadyExistsError(string key, CancellationToken ct)
     {

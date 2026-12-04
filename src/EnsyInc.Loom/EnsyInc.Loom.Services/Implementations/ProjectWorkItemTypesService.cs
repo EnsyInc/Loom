@@ -14,10 +14,17 @@ internal sealed class ProjectWorkItemTypesService(
     IProjectWorkItemTypeRepo projectTypeRepo,
     IProjectRepo projectRepo,
     ITplWorkItemRepo typeRepo,
-    IWorkItemRepo workItemRepo) : IProjectWorkItemTypesService
+    IWorkItemRepo workItemRepo,
+    ProjectAccess projectAccess) : IProjectWorkItemTypesService
 {
-    public async Task<Result<IEnumerable<TplWorkItem>>> ListTypesForProject(Guid projectId, CancellationToken ct)
+    public async Task<Result<IEnumerable<TplWorkItem>>> ListTypesForProject(Caller caller, Guid projectId, CancellationToken ct)
     {
+        var access = await projectAccess.RequireView(caller, projectId, ct);
+        if (access.HasError)
+        {
+            return Result.FromError<IEnumerable<TplWorkItem>>(access.Error);
+        }
+
         var links = await projectTypeRepo.GetManyByExpression(l => l.ProjectId == projectId, ct);
         if (links.HasError)
         {
@@ -32,15 +39,21 @@ internal sealed class ProjectWorkItemTypesService(
             : Result.Ok(types.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result<IEnumerable<Project>>> ListProjectsForType(Guid typeId, CancellationToken ct)
+    public async Task<Result<IEnumerable<Project>>> ListProjectsForType(Caller caller, Guid typeId, CancellationToken ct)
     {
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IEnumerable<Project>>(visibility.Error);
+        }
+
         var links = await projectTypeRepo.GetManyByExpression(l => l.TypeId == typeId, ct);
         if (links.HasError)
         {
             return Result.FromError<IEnumerable<Project>>(new UnexpectedError());
         }
 
-        var projectIds = links.Data.Select(l => l.ProjectId).ToHashSet();
+        var projectIds = links.Data.Select(l => l.ProjectId).Where(visibility.Data.CanSee).ToHashSet();
         var projects = await projectRepo.GetManyByExpression(p => projectIds.Contains(p.Id), ct);
 
         return projects.HasError
@@ -48,7 +61,7 @@ internal sealed class ProjectWorkItemTypesService(
             : Result.Ok(projects.Data.Select(e => e.ToCoreModel()));
     }
 
-    public async Task<Result> OptIn(Guid projectId, Guid typeId, CancellationToken ct)
+    public async Task<Result> OptIn(Caller caller, Guid projectId, Guid typeId, CancellationToken ct)
     {
         var projectResult = await projectRepo.GetById(projectId, ct);
         if (projectResult.HasError)
@@ -58,6 +71,12 @@ internal sealed class ProjectWorkItemTypesService(
                 EntityNotFoundError<ProjectEntity> => Result.FromError(new ProjectNotFoundError()),
                 _ => Result.FromError(new UnexpectedError()),
             };
+        }
+
+        var access = await projectAccess.RequireAdmin(caller, projectId, ct);
+        if (access.HasError)
+        {
+            return access;
         }
 
         var typeResult = await typeRepo.GetById(typeId, ct);
@@ -96,8 +115,16 @@ internal sealed class ProjectWorkItemTypesService(
         return Result.Ok();
     }
 
-    public async Task<Result> OptOut(Guid projectId, Guid typeId, CancellationToken ct)
+    public async Task<Result> OptOut(Caller caller, Guid projectId, Guid typeId, CancellationToken ct)
     {
+        // The project isn't loaded first: for a site admin, opting a missing project out is an idempotent no-op;
+        // anyone else can't be a member of a missing project, so gets a 404 here.
+        var access = await projectAccess.RequireAdmin(caller, projectId, ct);
+        if (access.HasError)
+        {
+            return access;
+        }
+
         var existingLink = await projectTypeRepo.GetManyByExpression(l => l.ProjectId == projectId && l.TypeId == typeId, ct);
         if (existingLink.HasError)
         {

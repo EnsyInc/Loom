@@ -59,11 +59,17 @@ public sealed class WorkItemsController(
             }));
         }
 
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
         var result = await workItemsService.ListWorkItems(projectId, statusId, assignedToId, typeId, sprintId, backlog, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(new GetWorkItemsResponse(await ToResponses(result.Data, ct))),
+            { HasError: false } => Ok(new GetWorkItemsResponse(await ToResponses(caller.Data, result.Data, ct))),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -80,11 +86,17 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetWorkItem(Guid id, CancellationToken ct)
     {
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
         var result = await workItemsService.GetWorkItem(id, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -109,18 +121,18 @@ public sealed class WorkItemsController(
     {
         await createWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var item = request.ToCoreModel(currentUserId.Data);
-        var result = await workItemsService.CreateWorkItem(item, request.ToFieldValues(), currentUserId.Data, ct);
+        var item = request.ToCoreModel(caller.Data.UserId);
+        var result = await workItemsService.CreateWorkItem(item, request.ToFieldValues(), caller.Data.UserId, ct);
 
         return result switch
         {
-            { HasError: false } => CreatedAtAction(nameof(GetWorkItem), new { id = result.Data.Id }, await ToResponse(result.Data, ct)),
+            { HasError: false } => CreatedAtAction(nameof(GetWorkItem), new { id = result.Data.Id }, await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
             { HasError: true, Error: TplWorkItemNotFoundError } => NotFound(ErrorResponses.TplWorkItemNotFoundError),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
@@ -154,17 +166,17 @@ public sealed class WorkItemsController(
     {
         await updateWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.UpdateWorkItem(id, request.Title, request.Description, request.Points, request.AssignedToId, currentUserId.Data, ct);
+        var result = await workItemsService.UpdateWorkItem(id, request.Title, request.Description, request.Points, request.AssignedToId, caller.Data.UserId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: UserNotFoundError } => NotFound(ErrorResponses.ReferencedUserNotFoundError),
             _ => throw new UnhandledResultErrorException(),
@@ -188,17 +200,17 @@ public sealed class WorkItemsController(
     {
         await transitionStatusValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.TransitionStatus(id, request.StatusId, currentUserId.Data, ct);
+        var result = await workItemsService.TransitionStatus(id, request.StatusId, caller.Data.UserId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: InvalidStatusTransitionError } => BadRequest(ErrorResponses.InvalidStatusTransitionError),
             _ => throw new UnhandledResultErrorException(),
@@ -220,17 +232,17 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetParent(Guid id, SetWorkItemParentRequest request, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SetParent(id, request.ParentId, currentUserId.Data, ct);
+        var result = await workItemsService.SetParent(id, request.ParentId, caller.Data.UserId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: WorkItemCannotBeItsOwnParentError } => BadRequest(ErrorResponses.WorkItemCannotBeItsOwnParentError),
             { HasError: true, Error: ParentMustBeInSameProjectError } => BadRequest(ErrorResponses.ParentMustBeInSameProjectError),
@@ -259,17 +271,17 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetSprint(Guid id, SetWorkItemSprintRequest request, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SetSprint(id, request.SprintId, currentUserId.Data, ct);
+        var result = await workItemsService.SetSprint(id, request.SprintId, caller.Data.UserId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: SprintNotFoundError } => NotFound(ErrorResponses.SprintNotFoundError),
             { HasError: true, Error: SprintNotInProjectError } => BadRequest(ErrorResponses.SprintNotInProjectError),
@@ -294,13 +306,13 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteWorkItem(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SoftDeleteWorkItem(id, currentUserId.Data, ct);
+        var result = await workItemsService.SoftDeleteWorkItem(id, caller.Data.UserId, ct);
 
         return result switch
         {
@@ -309,9 +321,9 @@ public sealed class WorkItemsController(
         };
     }
 
-    private async Task<GetWorkItemResponse> ToResponse(WorkItem item, CancellationToken ct)
+    private async Task<GetWorkItemResponse> ToResponse(Caller caller, WorkItem item, CancellationToken ct)
     {
-        var projectResult = await projectsService.GetProject(item.ProjectId, ct);
+        var projectResult = await projectsService.GetProject(caller, item.ProjectId, ct);
         if (projectResult.HasError)
         {
             throw new UnhandledResultErrorException();
@@ -320,9 +332,9 @@ public sealed class WorkItemsController(
         return item.ToPublicModel(projectResult.Data.Key);
     }
 
-    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
+    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(Caller caller, IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(ct);
+        var projectsResult = await projectsService.ListProjects(caller, ct);
         if (projectsResult.HasError)
         {
             throw new UnhandledResultErrorException();

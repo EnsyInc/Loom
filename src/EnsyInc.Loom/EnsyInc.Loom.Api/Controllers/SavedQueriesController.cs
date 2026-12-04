@@ -234,25 +234,25 @@ public sealed class SavedQueriesController(
             return BadRequest(ErrorResponses.ValidationError(pagingErrors));
         }
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.RunSavedQuery(id, currentUserId.Data, new QueryPaging(offset, limit), ct);
+        var result = await savedQueriesService.RunSavedQuery(id, caller.Data.UserId, new QueryPaging(offset, limit), ct);
 
         return result switch
         {
-            { HasError: false } => Ok(new QueryWorkItemsResponse(await ToResponses(result.Data.Items, ct), result.Data.Total, offset, limit, result.Data.Warnings)),
+            { HasError: false } => Ok(new QueryWorkItemsResponse(await ToResponses(caller.Data, result.Data.Items, ct), result.Data.Total, offset, limit, result.Data.Warnings)),
             { HasError: true, Error: SavedQueryNotFoundError } => NotFound(ErrorResponses.SavedQueryNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
     }
 
-    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
+    private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(Caller caller, IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(ct);
+        var projectsResult = await projectsService.ListProjects(caller, ct);
         if (projectsResult.HasError)
         {
             throw new UnhandledResultErrorException();

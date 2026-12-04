@@ -32,7 +32,7 @@ public sealed class ProjectsServiceTests
         _unitOfWorkMock.Setup(u => u.RunInTransaction(It.IsAny<Func<Task<Result>>>(), It.IsAny<CancellationToken>()))
             .Returns((Func<Task<Result>> operation, CancellationToken _) => operation());
 
-        _sut = new ProjectsService(_projectRepoMock.Object, _projectTypeRepoMock.Object, _sprintRepoMock.Object, _savedQueryRepoMock.Object, _memberRepoMock.Object, _unitOfWorkMock.Object);
+        _sut = new ProjectsService(_projectRepoMock.Object, _projectTypeRepoMock.Object, _sprintRepoMock.Object, _savedQueryRepoMock.Object, _memberRepoMock.Object, _unitOfWorkMock.Object, new ProjectAccess(_memberRepoMock.Object));
     }
 
     private static ProjectEntity CreateEntity(Guid? id = null, string name = "Roadmap")
@@ -54,7 +54,7 @@ public sealed class ProjectsServiceTests
         _projectRepoMock.Setup(r => r.Update(project.Id, It.IsAny<Action<EntityUpdates<ProjectEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateProject(project.Id, project.Name, CancellationToken.None);
+        var result = await _sut.UpdateProject(TestCallers.SiteAdmin, project.Id, project.Name, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<ProjectNotFoundError>(result.Error);
@@ -102,6 +102,8 @@ public sealed class ProjectsServiceTests
     public async Task SoftDeleteProject_MembershipsDeleteFails_ReturnsUnexpectedErrorFromTransaction()
     {
         var id = Guid.NewGuid();
+        _projectRepoMock.Setup(r => r.GetById(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(CreateEntity(id)));
         _projectRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
         _projectTypeRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<ProjectWorkItemTypeEntity, bool>>>(), It.IsAny<CancellationToken>()))
@@ -113,7 +115,7 @@ public sealed class ProjectsServiceTests
         _memberRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<ProjectMemberEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<int>(new UnexpectedError()));
 
-        var result = await _sut.SoftDeleteProject(id, CancellationToken.None);
+        var result = await _sut.SoftDeleteProject(TestCallers.SiteAdmin, id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
