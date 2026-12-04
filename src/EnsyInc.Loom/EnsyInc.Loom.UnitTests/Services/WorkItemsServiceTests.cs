@@ -23,6 +23,8 @@ namespace EnsyInc.Loom.UnitTests.Services;
 // - SetParent: an ancestor vanishing mid-walk during the cycle check.
 // - SoftDeleteWorkItem: orphaning a child, or removing the item's links, failing after the item
 //   itself was deleted (so the transaction rolls the delete back).
+// - A history write failing after the mutation succeeded, inside the same transaction (so the
+//   transaction rolls the mutation back rather than committing it unrecorded).
 public sealed class WorkItemsServiceTests
 {
     private readonly Mock<IWorkItemRepo> _workItemRepoMock = new();
@@ -36,6 +38,9 @@ public sealed class WorkItemsServiceTests
     private readonly Mock<IStatusTransitionRepo> _transitionRepoMock = new();
     private readonly Mock<IUserRepo> _userRepoMock = new();
     private readonly Mock<IWorkItemRelRepo> _relRepoMock = new();
+    private readonly Mock<IWorkItemRelTypeRepo> _relTypeRepoMock = new();
+    private readonly Mock<IWorkItemRevisionRepo> _revisionRepoMock = new();
+    private readonly Mock<IWorkItemRevisionChangeRepo> _revisionChangeRepoMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly WorkItemsService _sut;
 
@@ -43,6 +48,20 @@ public sealed class WorkItemsServiceTests
 
     public WorkItemsServiceTests()
     {
+        // Snapshot lookups find nothing and history writes succeed, unless a test says otherwise.
+        _statusRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<TplWorkItemStatusEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<TplWorkItemStatusEntity>()));
+        _userRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<UserEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<UserEntity>()));
+        _projectRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<ProjectEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<ProjectEntity>()));
+        _relRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(Enumerable.Empty<WorkItemRelEntity>()));
+        _revisionRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemRevisionEntity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WorkItemRevisionEntity e, CancellationToken _) => Result.Ok(e with { Id = Guid.NewGuid() }));
+        _revisionChangeRepoMock.Setup(r => r.Insert(It.IsAny<IEnumerable<WorkItemRevisionChangeEntity>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<WorkItemRevisionChangeEntity> e, CancellationToken _) => Result.Ok(e));
+
         _unitOfWorkMock.Setup(u => u.RunInTransaction(It.IsAny<Func<Task<Result>>>(), It.IsAny<CancellationToken>()))
             .Returns(async (Func<Task<Result>> operation, CancellationToken _) =>
             {
@@ -69,7 +88,9 @@ public sealed class WorkItemsServiceTests
             _transitionRepoMock.Object,
             _userRepoMock.Object,
             _relRepoMock.Object,
-            _unitOfWorkMock.Object);
+            _relTypeRepoMock.Object,
+            _unitOfWorkMock.Object,
+            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object));
     }
 
     private static WorkItemEntity CreateWorkItemEntity(Guid? id = null, Guid? projectId = null, Guid? parentId = null)
@@ -141,7 +162,7 @@ public sealed class WorkItemsServiceTests
                 return Result.Ok(inserted);
             });
 
-        var result = await _sut.CreateWorkItem(item, [], CancellationToken.None);
+        var result = await _sut.CreateWorkItem(item, [], item.CreatedById, CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.NotNull(inserted);
@@ -157,7 +178,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemEntity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<WorkItemEntity>(new UniqueConstraintViolationError(new InvalidOperationException())));
 
-        var result = await _sut.CreateWorkItem(item, [], CancellationToken.None);
+        var result = await _sut.CreateWorkItem(item, [], item.CreatedById, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -174,7 +195,7 @@ public sealed class WorkItemsServiceTests
             .ReturnsAsync(Result.FromError<IEnumerable<WorkItemFieldEntity>>(new UnexpectedError()));
 
         var fieldValue = new WorkItemField { WorkItemId = Guid.Empty, FieldId = field.Id, ValueText = "Some notes" };
-        var result = await _sut.CreateWorkItem(item, [fieldValue], CancellationToken.None);
+        var result = await _sut.CreateWorkItem(item, [fieldValue], item.CreatedById, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -189,10 +210,36 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateWorkItem(entity.Id, "New title", null, null, null, CancellationToken.None);
+        var result = await _sut.UpdateWorkItem(entity.Id, "New title", null, null, null, Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
+    }
+
+    [Fact]
+    public async Task UpdateWorkItem_HistoryWriteFailsAfterUpdate_ReturnsUnexpectedErrorWithBothInsideTransaction()
+    {
+        var entity = CreateWorkItemEntity();
+        _workItemRepoMock.Setup(r => r.GetById(entity.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(entity));
+        _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "The update must run inside the transaction.");
+                return Result.Ok();
+            });
+        _revisionRepoMock.Setup(r => r.Insert(It.IsAny<WorkItemRevisionEntity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "The history write must run inside the update's transaction.");
+                return Result.FromError<WorkItemRevisionEntity>(new UnexpectedError());
+            });
+
+        var result = await _sut.UpdateWorkItem(entity.Id, "New title", null, null, null, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+        _revisionRepoMock.Verify(r => r.Insert(It.IsAny<WorkItemRevisionEntity>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -207,7 +254,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.TransitionStatus(entity.Id, newStatusId, CancellationToken.None);
+        var result = await _sut.TransitionStatus(entity.Id, newStatusId, Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
@@ -225,7 +272,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.SetParent(entity.Id, parent.Id, CancellationToken.None);
+        var result = await _sut.SetParent(entity.Id, parent.Id, Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<WorkItemNotFoundError>(result.Error);
@@ -246,7 +293,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
 
-        var result = await _sut.SetParent(entity.Id, parent.Id, CancellationToken.None);
+        var result = await _sut.SetParent(entity.Id, parent.Id, Guid.NewGuid(), CancellationToken.None);
 
         Assert.False(result.HasError);
         Assert.Equal(parent.Id, result.Data.ParentId);
@@ -257,6 +304,8 @@ public sealed class WorkItemsServiceTests
     {
         var id = Guid.NewGuid();
         var child = CreateWorkItemEntity(parentId: id);
+        _workItemRepoMock.Setup(r => r.GetById(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(CreateWorkItemEntity(id)));
         _workItemRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
         _workItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
@@ -264,7 +313,7 @@ public sealed class WorkItemsServiceTests
         _workItemRepoMock.Setup(r => r.Update(child.Id, It.IsAny<Action<EntityUpdates<WorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.SoftDeleteWorkItem(id, CancellationToken.None);
+        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -274,6 +323,8 @@ public sealed class WorkItemsServiceTests
     public async Task SoftDeleteWorkItem_RemovingLinksFails_ReturnsUnexpectedError()
     {
         var id = Guid.NewGuid();
+        _workItemRepoMock.Setup(r => r.GetById(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(CreateWorkItemEntity(id)));
         _workItemRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
         _workItemRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemEntity, bool>>>(), It.IsAny<CancellationToken>()))
@@ -283,7 +334,7 @@ public sealed class WorkItemsServiceTests
         _relRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError<int>(new UnexpectedError()));
 
-        var result = await _sut.SoftDeleteWorkItem(id, CancellationToken.None);
+        var result = await _sut.SoftDeleteWorkItem(id, Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);

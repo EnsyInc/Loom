@@ -23,3 +23,22 @@ public enum WorkItemFieldDataType
     MultiOption = 6,
     User = 7,
 }
+
+public enum WorkItemRevisionKind
+{
+    Created = 0,
+    Updated = 1,
+    Deleted = 2,
+}
+
+public enum WorkItemRevisionProperty
+{
+    Title = 0,
+    Description = 1,
+    Points = 2,
+    AssignedTo = 3,
+    Status = 4,
+    Parent = 5,
+    Field = 6,
+    Link = 7,
+}

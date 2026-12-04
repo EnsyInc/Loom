@@ -3,9 +3,9 @@
 Entity-relationship diagram of the core backend model, companion to
 [high-level-design.md](high-level-design.md). Implemented so far: `Project`,
 the `Tpl*` work item type templates and their links, `User`, `WorkItem`,
-`WorkItemField`, `WorkItemRelType` and `WorkItemRel` (phases 0–4 of
-[work-breakdown.md](work-breakdown.md)). History, sprints and saved queries
-are still design only.
+`WorkItemField`, `WorkItemRelType`, `WorkItemRel`, `WorkItemRevision` and
+`WorkItemRevisionChange` (phases 0–5 of [work-breakdown.md](work-breakdown.md)).
+Sprints and saved queries are still design only.
 
 Design choices worth calling out before the diagram:
 
@@ -121,6 +121,23 @@ erDiagram
         date endDate
         decimal capacity
     }
+    WorkItemRevision {
+        uuid id PK
+        uuid workItemId FK
+        uuid changedById FK
+        string kind "Created|Updated|Deleted"
+    }
+    WorkItemRevisionChange {
+        uuid id PK
+        uuid revisionId FK
+        string property "Title|Description|Points|AssignedTo|Status|Parent|Field|Link"
+        uuid fieldId FK "Field changes only"
+        uuid relTypeId FK "Link changes only"
+        uuid oldRefId "referenced id, if any"
+        uuid newRefId "referenced id, if any"
+        string oldValue "display snapshot"
+        string newValue "display snapshot"
+    }
 
     Project }o--o{ TplWorkItem : uses
     Project ||--o{ Sprint : has
@@ -145,6 +162,10 @@ erDiagram
     WorkItem ||--o{ WorkItemField : has
     TplWorkItemField ||--o{ WorkItemField : "value of"
     TplWorkItemFieldOption |o--o{ WorkItemField : "selected in"
+
+    WorkItem ||--o{ WorkItemRevision : "history of"
+    User ||--o{ WorkItemRevision : "changed by"
+    WorkItemRevision ||--|{ WorkItemRevisionChange : has
     User |o--o{ WorkItemField : "selected in"
 
     WorkItemRelType ||--o{ WorkItemRel : "type of"
@@ -282,7 +303,7 @@ express them, otherwise in the service layer.
 
 ## Open questions
 
-1. **Work item history (planned).** An append-only record of who changed
+1. **Work item history (built in phase 5).** An append-only record of who changed
    what, added once the core model is in place. It also provides status
    history and past sprint membership for burndown. Proposed shape: a
    `WorkItemRevision` per save (`workItemId`, `changedById`, `changedAt`)
@@ -294,6 +315,28 @@ express them, otherwise in the service layer.
 
    Whatever the shape, creation is logged as the first revision, and the
    service writes the item and its revision in one transaction.
+
+   *Decided 2026-12-04 (phase 5):*
+   - **Grouped per save** — `WorkItemRevision` (who, when, `kind`:
+     Created / Updated / Deleted) with one `WorkItemRevisionChange` per
+     changed property. `changedAt` is the revision's `CreatedAt`.
+   - **Ids and a name snapshot.** A change stores the referenced ids
+     (`oldRefId` / `newRefId`: status, user, parent, option, linked item) so
+     burndown can look up status categories, plus `oldValue` / `newValue`
+     display text captured at write time, so renaming a status or option
+     later doesn't rewrite old history.
+   - The `Created` revision lists the item's initial values (title, status,
+     assignee, parent, points, description, field values) as changes from
+     nothing.
+   - A save that changes nothing writes no revision.
+   - **Deleting an item** writes a final `Deleted` revision, and the history
+     of a deleted item stays readable. Side effects are logged on the items
+     they touch: orphaned children get a `Parent` change, and items on the
+     other end of removed links get a `Link` change.
+   - **Links** are logged on both items when created or removed, each
+     labeled from that item's side.
+   - Items created before phase 5 have no `Created` revision; their history
+     starts at their first later change.
 2. **Parent rules.** Can an item's parent be in another project? Is the
    hierarchy restricted by type (Epic → Story → Task), e.g. via an allowed
    parent type on `TplWorkItem`?
