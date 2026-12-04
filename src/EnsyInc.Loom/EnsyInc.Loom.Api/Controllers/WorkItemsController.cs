@@ -32,20 +32,34 @@ public sealed class WorkItemsController(
     /// <param name="statusId">Only items with this status.</param>
     /// <param name="assignedToId">Only items assigned to this user.</param>
     /// <param name="typeId">Only items of this type.</param>
+    /// <param name="sprintId">Only items currently in this sprint. Can't be combined with <paramref name="backlog"/>.</param>
+    /// <param name="backlog">True for only items in the backlog (in no sprint); false for only items in a sprint. Can't be combined with <paramref name="sprintId"/>.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The work items.</response>
+    /// <response code="400">Both <c>sprintId</c> and <c>backlog</c> were supplied.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpGet]
     [ProducesResponseType(typeof(GetWorkItemsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetWorkItems(
         [FromQuery] Guid? projectId,
         [FromQuery] Guid? statusId,
         [FromQuery] Guid? assignedToId,
         [FromQuery] Guid? typeId,
+        [FromQuery] Guid? sprintId,
+        [FromQuery] bool? backlog,
         CancellationToken ct)
     {
-        var result = await workItemsService.ListWorkItems(projectId, statusId, assignedToId, typeId, ct);
+        if (sprintId is not null && backlog is not null)
+        {
+            return BadRequest(ErrorResponses.ValidationError(new Dictionary<string, string>
+            {
+                [nameof(backlog)] = "Filter by either sprintId or backlog, not both.",
+            }));
+        }
+
+        var result = await workItemsService.ListWorkItems(projectId, statusId, assignedToId, typeId, sprintId, backlog, ct);
 
         return result switch
         {
@@ -221,6 +235,45 @@ public sealed class WorkItemsController(
             { HasError: true, Error: WorkItemCannotBeItsOwnParentError } => BadRequest(ErrorResponses.WorkItemCannotBeItsOwnParentError),
             { HasError: true, Error: ParentMustBeInSameProjectError } => BadRequest(ErrorResponses.ParentMustBeInSameProjectError),
             { HasError: true, Error: ParentCycleDetectedError } => BadRequest(ErrorResponses.ParentCycleDetectedError),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+
+    /// <summary>
+    /// Moves a work item into a sprint of its project, or back to the backlog when <c>sprintId</c> is
+    /// null. Moving it to the sprint it is already in changes nothing.
+    /// </summary>
+    /// <param name="id">The item's id.</param>
+    /// <param name="request">The sprint to move to.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="200">The updated work item.</response>
+    /// <response code="400">The sprint belongs to a different project than the item.</response>
+    /// <response code="404">No work item or sprint exists with the given id.</response>
+    /// <response code="409">The sprint is closed.</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpPut("{id:guid}/sprint")]
+    [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> SetSprint(Guid id, SetWorkItemSprintRequest request, CancellationToken ct)
+    {
+        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
+        if (currentUserId.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.SetSprint(id, request.SprintId, currentUserId.Data, ct);
+
+        return result switch
+        {
+            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: SprintNotFoundError } => NotFound(ErrorResponses.SprintNotFoundError),
+            { HasError: true, Error: SprintNotInProjectError } => BadRequest(ErrorResponses.SprintNotInProjectError),
+            { HasError: true, Error: SprintClosedError } => Conflict(ErrorResponses.SprintClosedError),
             _ => throw new UnhandledResultErrorException(),
         };
     }

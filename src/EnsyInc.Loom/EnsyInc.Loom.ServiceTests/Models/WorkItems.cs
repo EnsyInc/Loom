@@ -29,6 +29,8 @@ public sealed record TransitionWorkItemStatusRequest(Guid StatusId);
 
 public sealed record SetWorkItemParentRequest(Guid? ParentId);
 
+public sealed record SetWorkItemSprintRequest(Guid? SprintId);
+
 public sealed record GetWorkItemResponse(
     Guid Id,
     string Key,
@@ -37,6 +39,7 @@ public sealed record GetWorkItemResponse(
     Guid StatusId,
     Guid? ParentId,
     Guid? AssignedToId,
+    Guid? SprintId,
     Guid CreatedById,
     int Number,
     string Title,

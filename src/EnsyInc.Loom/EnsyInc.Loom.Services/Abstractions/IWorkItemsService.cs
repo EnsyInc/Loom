@@ -10,7 +10,12 @@ namespace EnsyInc.Loom.Services.Abstractions;
 /// </remarks>
 public interface IWorkItemsService
 {
-    Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, CancellationToken ct);
+    /// <summary>
+    /// Lists work items matching every supplied filter. <paramref name="sprintId"/> matches items
+    /// currently in that sprint; <paramref name="backlog"/> true matches items in no sprint, false
+    /// items in any sprint.
+    /// </summary>
+    Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, Guid? sprintId, bool? backlog, CancellationToken ct);
 
     Task<Result<WorkItem>> GetWorkItem(Guid id, CancellationToken ct);
 
@@ -37,9 +42,17 @@ public interface IWorkItemsService
     Task<Result<WorkItem>> SetParent(Guid id, Guid? parentId, Guid actorId, CancellationToken ct);
 
     /// <summary>
+    /// Moves the item into a sprint of its own project, or to the backlog when <paramref name="sprintId"/>
+    /// is null. Ends the item's open stint in its previous sprint (as removed) and opens one in the new
+    /// sprint. A closed sprint can't be moved into. Moving to the sprint it is already in changes nothing.
+    /// </summary>
+    Task<Result<WorkItem>> SetSprint(Guid id, Guid? sprintId, Guid actorId, CancellationToken ct);
+
+    /// <summary>
     /// Soft-deletes the item. Any direct children (<see cref="WorkItem.ParentId"/> pointing to it)
     /// are orphaned - their <c>ParentId</c> is cleared rather than being deleted or blocking this call.
     /// The item's links are removed too, and each orphaned child and linked item records the change.
+    /// Its open stint in a sprint, if any, ends (as item deleted).
     /// </summary>
     Task<Result> SoftDeleteWorkItem(Guid id, Guid actorId, CancellationToken ct);
 }

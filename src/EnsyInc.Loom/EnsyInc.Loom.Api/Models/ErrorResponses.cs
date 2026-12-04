@@ -58,6 +58,18 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse WorkItemCannotLinkToItselfError = new("WorkItemCannotLinkToItself", "A work item cannot be linked to itself.", []);
 
+    public static readonly ErrorResponse SprintNotFoundError = new("SprintNotFound", "The requested sprint was not found.", []);
+
+    public static readonly ErrorResponse SprintClosedError = new("SprintClosed", "The sprint is closed and can no longer be changed.", []);
+
+    public static readonly ErrorResponse SprintHasItemsError = new("SprintHasItems", "The sprint still has work items in it and cannot be deleted.", []);
+
+    public static readonly ErrorResponse SprintNotPlannedError = new("SprintNotPlanned", "Only a planned sprint can be started.", []);
+
+    public static readonly ErrorResponse SprintNotActiveError = new("SprintNotActive", "Only an active sprint can be closed.", []);
+
+    public static readonly ErrorResponse SprintNotInProjectError = new("SprintNotInProject", "The sprint belongs to a different project than the work item.", []);
+
     public static readonly ErrorResponse UnexpectedError =new("UnexpectedError", "An unexpected error occurred.", []);
 
     public static ErrorResponse ValidationError(Dictionary<string, string> parameters)
@@ -101,6 +113,12 @@ internal static class ErrorResponses
 
     public static ErrorResponse WorkItemLinkAlreadyExistsError(Guid existingLinkId)
         => new("WorkItemLinkAlreadyExists", "These work items are already linked with this relationship type.", new Dictionary<string, string> { ["ExistingLinkId"] = existingLinkId.ToString() });
+
+    public static ErrorResponse SprintNameAlreadyExistsError(Guid existingSprintId)
+        => new("SprintNameAlreadyExists", "A sprint with this name already exists in the project.", new Dictionary<string, string> { ["ExistingSprintId"] = existingSprintId.ToString() });
+
+    public static ErrorResponse ActiveSprintExistsError(Guid activeSprintId)
+        => new("ActiveSprintExists", "The project already has an active sprint.", new Dictionary<string, string> { ["ActiveSprintId"] = activeSprintId.ToString() });
 
     public static ErrorResponse DuplicateFieldValueError(Guid fieldId)
         => new("DuplicateFieldValue", "A value was supplied more than once for the same field.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
