@@ -83,9 +83,11 @@ public sealed class ProjectWorkItemTypesController(IProjectWorkItemTypesService 
     /// <param name="typeId">The type's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The project no longer uses the type (or already didn't).</response>
+    /// <response code="409">The project still has work items of this type.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{typeId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> OptOut(Guid projectId, Guid typeId, CancellationToken ct)
     {
@@ -94,6 +96,7 @@ public sealed class ProjectWorkItemTypesController(IProjectWorkItemTypesService 
         return result switch
         {
             { HasError: false } => NoContent(),
+            { HasError: true, Error: TypeInUseInProjectError } => Conflict(ErrorResponses.TypeInUseInProjectError),
             _ => throw new UnhandledResultErrorException(),
         };
     }

@@ -1,0 +1,39 @@
+using EnsyInc.Loom.Core.Models;
+
+using EnsyNet.Core.Results;
+
+namespace EnsyInc.Loom.Services.Abstractions;
+
+public interface IWorkItemsService
+{
+    Task<Result<IEnumerable<WorkItem>>> ListWorkItems(Guid? projectId, Guid? statusId, Guid? assignedToId, Guid? typeId, CancellationToken ct);
+
+    Task<Result<WorkItem>> GetWorkItem(Guid id, CancellationToken ct);
+
+    /// <summary>
+    /// Creates a work item, assigning its number and initial status. <paramref name="fieldValues"/>
+    /// are validated and inserted in the same transaction; every required field of the item's type
+    /// must have a value among them.
+    /// </summary>
+    Task<Result<WorkItem>> CreateWorkItem(WorkItem item, IEnumerable<WorkItemField> fieldValues, CancellationToken ct);
+
+    /// <summary>
+    /// Updates <see cref="WorkItem.Title"/>, <see cref="WorkItem.Description"/>,
+    /// <see cref="WorkItem.Points"/> and <see cref="WorkItem.AssignedToId"/>. Status and parent
+    /// changes go through <see cref="TransitionStatus"/> and <see cref="SetParent"/>.
+    /// </summary>
+    Task<Result<WorkItem>> UpdateWorkItem(Guid id, string title, string? description, decimal? points, Guid? assignedToId, CancellationToken ct);
+
+    Task<Result<WorkItem>> TransitionStatus(Guid id, Guid newStatusId, CancellationToken ct);
+
+    /// <summary>
+    /// Sets the item's parent, or clears it (top-level) when <paramref name="parentId"/> is null.
+    /// </summary>
+    Task<Result<WorkItem>> SetParent(Guid id, Guid? parentId, CancellationToken ct);
+
+    /// <summary>
+    /// Soft-deletes the item. Any direct children (<see cref="WorkItem.ParentId"/> pointing to it)
+    /// are orphaned - their <c>ParentId</c> is cleared rather than being deleted or blocking this call.
+    /// </summary>
+    Task<Result> SoftDeleteWorkItem(Guid id, CancellationToken ct);
+}

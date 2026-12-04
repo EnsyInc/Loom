@@ -66,11 +66,13 @@ public sealed class ProjectsController(
     /// <param name="request">The project to create.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="201">The project was created. The response body and <c>Location</c> header describe the new project.</response>
-    /// <response code="400">The request failed validation (e.g. a missing name).</response>
+    /// <response code="400">The request failed validation (e.g. a missing name or key).</response>
+    /// <response code="409">A project with this key already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPost]
     [ProducesResponseType(typeof(GetProjectResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> CreateProject(CreateProjectRequest request, CancellationToken ct)
     {
@@ -82,11 +84,12 @@ public sealed class ProjectsController(
         return result switch
         {
             { HasError: false } => CreatedAtAction(nameof(GetProject), new { id = result.Data.Id }, result.Data.ToPublicModel()),
+            { HasError: true, Error: ProjectKeyAlreadyExistsError e } => Conflict(ErrorResponses.ProjectKeyAlreadyExistsError(e.ExistingProjectId)),
             _ => throw new UnhandledResultErrorException(),
         };
     }
 
-    /// <summary>Updates an existing project.</summary>
+    /// <summary>Updates an existing project's name. Its key is immutable after creation.</summary>
     /// <param name="id">The project's id.</param>
     /// <param name="request">The new field values.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -103,8 +106,7 @@ public sealed class ProjectsController(
     {
         await updateProjectValidator.ValidateAndThrowAsync(request, ct);
 
-        var project = request.ToCoreModel(id);
-        var result = await projectsService.UpdateProject(project, ct);
+        var result = await projectsService.UpdateProject(id, request.Name, ct);
 
         return result switch
         {

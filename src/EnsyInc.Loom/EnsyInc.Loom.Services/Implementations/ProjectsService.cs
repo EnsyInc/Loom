@@ -39,20 +39,28 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
     public async Task<Result<Project>> CreateProject(Project project, CancellationToken ct)
     {
         var result = await projectRepo.Insert(project.ToEntityModel(), ct);
-        return result.HasError
-            ? Result.FromError<Project>(new UnexpectedError())
-            : Result.Ok(result.Data.ToCoreModel());
+
+        if (result.HasError)
+        {
+            return result.Error switch
+            {
+                UniqueConstraintViolationError => await BuildKeyAlreadyExistsError(project.Key, ct),
+                _ => Result.FromError<Project>(new UnexpectedError()),
+            };
+        }
+
+        return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<Project>> UpdateProject(Project project, CancellationToken ct)
+    public async Task<Result<Project>> UpdateProject(Guid id, string name, CancellationToken ct)
     {
-        var existing = await GetProject(project.Id, ct);
+        var existing = await GetProject(id, ct);
         if (existing.HasError)
         {
             return Result.FromError<Project>(existing.Error);
         }
 
-        var updateResult = await projectRepo.Update(project.Id, updates => updates.AddUpdate(p => p.Name, _ => project.Name), ct);
+        var updateResult = await projectRepo.Update(id, updates => updates.AddUpdate(p => p.Name, _ => name), ct);
 
         if (updateResult.HasError)
         {
@@ -63,7 +71,7 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
             };
         }
 
-        return Result.Ok(existing.Data with { Name = project.Name, UpdatedAt = DateTime.UtcNow });
+        return Result.Ok(existing.Data with { Name = name, UpdatedAt = DateTime.UtcNow });
     }
 
     public Task<Result> SoftDeleteProject(Guid id, CancellationToken ct)
@@ -88,4 +96,13 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
                 ? Result.FromError(new UnexpectedError())
                 : Result.Ok();
         }, ct);
+
+    private async Task<Result<Project>> BuildKeyAlreadyExistsError(string key, CancellationToken ct)
+    {
+        var existing = await projectRepo.GetByExpression(p => p.Key == key, ct);
+
+        return existing.HasError
+            ? Result.FromError<Project>(new UnexpectedError())
+            : Result.FromError<Project>(new ProjectKeyAlreadyExistsError(existing.Data.Id));
+    }
 }

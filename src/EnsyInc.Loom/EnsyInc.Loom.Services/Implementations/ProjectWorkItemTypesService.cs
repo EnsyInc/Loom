@@ -13,7 +13,8 @@ namespace EnsyInc.Loom.Services.Implementations;
 internal sealed class ProjectWorkItemTypesService(
     IProjectWorkItemTypeRepo projectTypeRepo,
     IProjectRepo projectRepo,
-    ITplWorkItemRepo typeRepo) : IProjectWorkItemTypesService
+    ITplWorkItemRepo typeRepo,
+    IWorkItemRepo workItemRepo) : IProjectWorkItemTypesService
 {
     public async Task<Result<IEnumerable<TplWorkItem>>> ListTypesForProject(Guid projectId, CancellationToken ct)
     {
@@ -95,7 +96,6 @@ internal sealed class ProjectWorkItemTypesService(
         return Result.Ok();
     }
 
-    // TODO: this should block the opt-out while a non-deleted WorkItem in the project still uses the type.
     public async Task<Result> OptOut(Guid projectId, Guid typeId, CancellationToken ct)
     {
         var existingLink = await projectTypeRepo.GetManyByExpression(l => l.ProjectId == projectId && l.TypeId == typeId, ct);
@@ -108,6 +108,18 @@ internal sealed class ProjectWorkItemTypesService(
         if (link is null)
         {
             return Result.Ok();
+        }
+
+        // Blocked while live items still use the type: they'd be left with a type the project no longer allows.
+        var itemsUsingType = await workItemRepo.GetManyByExpression(w => w.ProjectId == projectId && w.TypeId == typeId, ct);
+        if (itemsUsingType.HasError)
+        {
+            return Result.FromError(new UnexpectedError());
+        }
+
+        if (itemsUsingType.Data.Any())
+        {
+            return Result.FromError(new TypeInUseInProjectError());
         }
 
         var deleteResult = await projectTypeRepo.SoftDelete(link.Id, ct);

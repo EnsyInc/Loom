@@ -32,6 +32,8 @@ public sealed class ProjectsServiceTests
         {
             Id = id ?? Guid.NewGuid(),
             Name = name,
+            Key = "RM",
+            NextItemNumber = 1,
         };
 
     [Fact]
@@ -44,7 +46,7 @@ public sealed class ProjectsServiceTests
         _projectRepoMock.Setup(r => r.Update(project.Id, It.IsAny<Action<EntityUpdates<ProjectEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateProject(project, CancellationToken.None);
+        var result = await _sut.UpdateProject(project.Id, project.Name, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<ProjectNotFoundError>(result.Error);

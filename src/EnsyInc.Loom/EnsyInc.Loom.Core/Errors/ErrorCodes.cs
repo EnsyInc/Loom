@@ -11,6 +11,7 @@ public static class ErrorCodes
     #region Projects
 
     public const string ProjectNotFoundError = "[ProjectNotFoundError]";
+    public const string ProjectKeyAlreadyExistsError = "[ProjectKeyAlreadyExistsError]";
 
     #endregion
 
@@ -65,6 +66,29 @@ public static class ErrorCodes
     #region Users
 
     public const string UserNotFoundError = "[UserNotFoundError]";
+
+    #endregion
+
+    #region WorkItems
+
+    public const string WorkItemNotFoundError = "[WorkItemNotFoundError]";
+    public const string TypeNotOptedIntoProjectError = "[TypeNotOptedIntoProjectError]";
+    public const string TypeInUseInProjectError = "[TypeInUseInProjectError]";
+    public const string TypeHasNoInitialStatusError = "[TypeHasNoInitialStatusError]";
+    public const string InvalidStatusTransitionError = "[InvalidStatusTransitionError]";
+    public const string WorkItemCannotBeItsOwnParentError = "[WorkItemCannotBeItsOwnParentError]";
+    public const string ParentMustBeInSameProjectError = "[ParentMustBeInSameProjectError]";
+    public const string ParentCycleDetectedError = "[ParentCycleDetectedError]";
+
+    #endregion
+
+    #region WorkItemFields
+
+    public const string FieldNotInWorkItemTypeError = "[FieldNotInWorkItemTypeError]";
+    public const string FieldValueTypeMismatchError = "[FieldValueTypeMismatchError]";
+    public const string OptionNotValidForFieldError = "[OptionNotValidForFieldError]";
+    public const string RequiredFieldMissingValueError = "[RequiredFieldMissingValueError]";
+    public const string DuplicateFieldValueError = "[DuplicateFieldValueError]";
 
     #endregion
 }

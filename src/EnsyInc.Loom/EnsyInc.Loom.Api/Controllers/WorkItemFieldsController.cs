@@ -1,0 +1,157 @@
+using EnsyInc.Loom.Api.Exceptions;
+using EnsyInc.Loom.Api.Models;
+using EnsyInc.Loom.Api.Models.Mappers;
+using EnsyInc.Loom.Core.Errors;
+using EnsyInc.Loom.Services.Abstractions;
+
+using FluentValidation;
+
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace EnsyInc.Loom.Api.Controllers;
+
+/// <summary>Manage a work item's custom field values.</summary>
+[ApiController]
+[Authorize]
+[Route("work-items/{workItemId:guid}/fields")]
+[Produces("application/json")]
+public sealed class WorkItemFieldsController(
+    IWorkItemFieldsService fieldsService,
+    IValidator<SetWorkItemFieldValueRequest> setFieldValueValidator)
+    : ControllerBase
+{
+    /// <summary>Lists a work item's custom field values.</summary>
+    /// <param name="workItemId">The item's id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="200">The item's field values.</response>
+    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpGet]
+    [ProducesResponseType(typeof(GetWorkItemFieldValuesResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> GetFieldValues(Guid workItemId, CancellationToken ct)
+    {
+        var result = await fieldsService.ListFieldValues(workItemId, ct);
+
+        return result switch
+        {
+            { HasError: false } => Ok(new GetWorkItemFieldValuesResponse(result.Data.Select(x => x.ToPublicModel()))),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+
+    /// <summary>
+    /// Sets a non-MultiOption field's value (upsert). MultiOption fields use the dedicated options
+    /// endpoints below instead, since they store one row per selected option.
+    /// </summary>
+    /// <param name="workItemId">The item's id.</param>
+    /// <param name="fieldId">The field's id. Must belong to the item's type.</param>
+    /// <param name="request">The value to set.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="200">The field's value.</response>
+    /// <response code="400">The request failed validation, the field doesn't belong to the item's type, the value doesn't match the field's data type, or the option doesn't belong to the field.</response>
+    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpPut("{fieldId:guid}")]
+    [ProducesResponseType(typeof(GetWorkItemFieldValueResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> SetFieldValue(Guid workItemId, Guid fieldId, SetWorkItemFieldValueRequest request, CancellationToken ct)
+    {
+        await setFieldValueValidator.ValidateAndThrowAsync(request, ct);
+
+        var value = request.ToCoreModel(workItemId, fieldId);
+        var result = await fieldsService.SetFieldValue(value, ct);
+
+        return result switch
+        {
+            { HasError: false } => Ok(result.Data.ToPublicModel()),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
+            { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
+            { HasError: true, Error: OptionNotValidForFieldError e } => BadRequest(ErrorResponses.OptionNotValidForFieldError(e.FieldId, e.OptionId)),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+
+    /// <summary>Clears a non-MultiOption field's value. Idempotent: clearing a field that has no value still succeeds.</summary>
+    /// <param name="workItemId">The item's id.</param>
+    /// <param name="fieldId">The field's id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="204">The value is cleared (or already was).</response>
+    /// <response code="400">The field is a MultiOption field - remove its options individually instead.</response>
+    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpDelete("{fieldId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> DeleteFieldValue(Guid workItemId, Guid fieldId, CancellationToken ct)
+    {
+        var result = await fieldsService.DeleteFieldValue(workItemId, fieldId, ct);
+
+        return result switch
+        {
+            { HasError: false } => NoContent(),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
+            { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+
+    /// <summary>Selects an option on a MultiOption field. Idempotent: selecting an already-selected option still succeeds.</summary>
+    /// <param name="workItemId">The item's id.</param>
+    /// <param name="fieldId">The field's id. Must be a MultiOption field belonging to the item's type.</param>
+    /// <param name="optionId">The option to select. Must belong to the field.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="200">The field value row for the selected option.</response>
+    /// <response code="400">The field doesn't belong to the item's type, isn't a MultiOption field, or the option doesn't belong to the field.</response>
+    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpPut("{fieldId:guid}/options/{optionId:guid}")]
+    [ProducesResponseType(typeof(GetWorkItemFieldValueResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> AddMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
+    {
+        var result = await fieldsService.AddMultiOptionValue(workItemId, fieldId, optionId, ct);
+
+        return result switch
+        {
+            { HasError: false } => Ok(result.Data.ToPublicModel()),
+            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
+            { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
+            { HasError: true, Error: OptionNotValidForFieldError e } => BadRequest(ErrorResponses.OptionNotValidForFieldError(e.FieldId, e.OptionId)),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+
+    /// <summary>Deselects an option on a MultiOption field. Idempotent: removing an option that isn't selected still succeeds.</summary>
+    /// <param name="workItemId">The item's id.</param>
+    /// <param name="fieldId">The field's id.</param>
+    /// <param name="optionId">The option to deselect.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="204">The option is deselected (or already was).</response>
+    /// <response code="500">An unexpected error occurred.</response>
+    [HttpDelete("{fieldId:guid}/options/{optionId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
+    {
+        var result = await fieldsService.RemoveMultiOptionValue(workItemId, fieldId, optionId, ct);
+
+        return result switch
+        {
+            { HasError: false } => NoContent(),
+            _ => throw new UnhandledResultErrorException(),
+        };
+    }
+}

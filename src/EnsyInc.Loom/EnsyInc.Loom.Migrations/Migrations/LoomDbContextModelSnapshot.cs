@@ -37,10 +37,18 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("nvarchar(5)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("NextItemNumber")
+                        .HasColumnType("int");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .ValueGeneratedOnUpdate()
@@ -48,6 +56,10 @@ namespace EnsyInc.Loom.Migrations.Migrations
                         .HasDefaultValueSql("GETUTCDATE()");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL");
 
                     b.ToTable("Projects");
                 });
@@ -363,6 +375,151 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.WorkItemEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWSEQUENTIALID()");
+
+                    b.Property<Guid?>("AssignedToId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("Points")
+                        .HasPrecision(5, 1)
+                        .HasColumnType("decimal(5,1)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("StatusId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<Guid>("TypeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .ValueGeneratedOnUpdate()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedToId");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("ParentId");
+
+                    b.HasIndex("StatusId");
+
+                    b.HasIndex("TypeId");
+
+                    b.HasIndex("ProjectId", "Number")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL");
+
+                    b.ToTable("WorkItems");
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.WorkItemFieldEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWSEQUENTIALID()");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("FieldId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .ValueGeneratedOnUpdate()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<bool?>("ValueBool")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ValueDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("ValueNumber")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid?>("ValueOptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ValueText")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("ValueUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WorkItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ValueOptionId");
+
+                    b.HasIndex("ValueUserId");
+
+                    b.HasIndex("FieldId", "ValueDate");
+
+                    b.HasIndex("FieldId", "ValueNumber");
+
+                    b.HasIndex("FieldId", "ValueOptionId");
+
+                    b.HasIndex("FieldId", "ValueUserId");
+
+                    b.HasIndex("WorkItemId", "FieldId")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL AND [ValueOptionId] IS NULL");
+
+                    b.HasIndex("WorkItemId", "FieldId", "ValueOptionId")
+                        .IsUnique()
+                        .HasFilter("[DeletedAt] IS NULL AND [ValueOptionId] IS NOT NULL");
+
+                    b.ToTable("WorkItemFields", t =>
+                        {
+                            t.HasCheckConstraint("CK_WorkItemField_ExactlyOneValue", "(CASE WHEN [ValueText] IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN [ValueNumber] IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN [ValueDate] IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN [ValueBool] IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN [ValueOptionId] IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN [ValueUserId] IS NOT NULL THEN 1 ELSE 0 END) = 1");
+                        });
+                });
+
             modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.WorkItemTypeStatusEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -458,6 +615,68 @@ namespace EnsyInc.Loom.Migrations.Migrations
                     b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemFieldEntity", null)
                         .WithMany()
                         .HasForeignKey("FieldId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.WorkItemEntity", b =>
+                {
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AssignedToId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.WorkItemEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.ProjectEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemStatusEntity", null)
+                        .WithMany()
+                        .HasForeignKey("StatusId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EnsyInc.Loom.DataAccess.Models.WorkItemFieldEntity", b =>
+                {
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemFieldEntity", null)
+                        .WithMany()
+                        .HasForeignKey("FieldId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.TplWorkItemFieldOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ValueOptionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ValueUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EnsyInc.Loom.DataAccess.Models.WorkItemEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkItemId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

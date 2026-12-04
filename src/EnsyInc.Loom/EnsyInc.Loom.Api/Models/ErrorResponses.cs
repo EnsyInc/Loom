@@ -30,6 +30,24 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse UserNotFoundError = new("UserNotFound", "The signed-in user has no matching profile.", []);
 
+    public static readonly ErrorResponse ReferencedUserNotFoundError = new("ReferencedUserNotFound", "The referenced user was not found.", []);
+
+    public static readonly ErrorResponse WorkItemNotFoundError = new("WorkItemNotFound", "The requested work item was not found.", []);
+
+    public static readonly ErrorResponse TypeNotOptedIntoProjectError = new("TypeNotOptedIntoProject", "The project has not opted into this work item type.", []);
+
+    public static readonly ErrorResponse TypeInUseInProjectError = new("TypeInUseInProject", "The project still has work items of this type, so it cannot opt out of it.", []);
+
+    public static readonly ErrorResponse TypeHasNoInitialStatusError = new("TypeHasNoInitialStatus", "The work item type has no initial status configured yet.", []);
+
+    public static readonly ErrorResponse InvalidStatusTransitionError = new("InvalidStatusTransition", "There is no transition from the work item's current status to the requested status.", []);
+
+    public static readonly ErrorResponse WorkItemCannotBeItsOwnParentError = new("WorkItemCannotBeItsOwnParent", "A work item cannot be its own parent.", []);
+
+    public static readonly ErrorResponse ParentMustBeInSameProjectError = new("ParentMustBeInSameProject", "A work item's parent must be in the same project.", []);
+
+    public static readonly ErrorResponse ParentCycleDetectedError = new("ParentCycleDetected", "Setting this parent would create a cycle in the work item's ancestor chain.", []);
+
     public static readonly ErrorResponse UnexpectedError = new("UnexpectedError", "An unexpected error occurred.", []);
 
     public static ErrorResponse ValidationError(Dictionary<string, string> parameters)
@@ -49,4 +67,22 @@ internal static class ErrorResponses
 
     public static ErrorResponse TplWorkItemFieldOptionValueAlreadyExistsError(Guid existingOptionId)
         => new("TplWorkItemFieldOptionValueAlreadyExists", "An option with this value already exists on the field.", new Dictionary<string, string> { ["ExistingOptionId"] = existingOptionId.ToString() });
+
+    public static ErrorResponse ProjectKeyAlreadyExistsError(Guid existingProjectId)
+        => new("ProjectKeyAlreadyExists", "A project with this key already exists.", new Dictionary<string, string> { ["ExistingProjectId"] = existingProjectId.ToString() });
+
+    public static ErrorResponse FieldNotInWorkItemTypeError(Guid fieldId)
+        => new("FieldNotInWorkItemType", "The field does not belong to the work item's type.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse FieldValueTypeMismatchError(Guid fieldId)
+        => new("FieldValueTypeMismatch", "The value does not match the field's data type.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse OptionNotValidForFieldError(Guid fieldId, Guid optionId)
+        => new("OptionNotValidForField", "The option does not belong to the field.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString(), ["OptionId"] = optionId.ToString() });
+
+    public static ErrorResponse RequiredFieldMissingValueError(Guid fieldId)
+        => new("RequiredFieldMissingValue", "A required field has no value.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse DuplicateFieldValueError(Guid fieldId)
+        => new("DuplicateFieldValue", "A value was supplied more than once for the same field.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
 }

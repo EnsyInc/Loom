@@ -18,6 +18,8 @@ public static class ProjectMapper
                 UpdatedAt = entity.UpdatedAt,
                 DeletedAt = entity.DeletedAt,
                 Name = entity.Name,
+                Key = entity.Key,
+                NextItemNumber = entity.NextItemNumber,
             };
     }
 
@@ -31,6 +33,8 @@ public static class ProjectMapper
                 UpdatedAt = coreModel.UpdatedAt,
                 DeletedAt = coreModel.DeletedAt,
                 Name = coreModel.Name,
+                Key = coreModel.Key,
+                NextItemNumber = coreModel.NextItemNumber,
             };
     }
 }
