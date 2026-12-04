@@ -216,9 +216,17 @@ Do this before or alongside Phase 6 — sprint burndown reads from it.
 
 ---
 
-## Phase 6 — Sprints
+## Phase 6 — Sprints (done)
 
 **Depends on:** Phase 3 (`WorkItem`), Phase 5 (burndown needs history).
+
+- **Open question 4 resolved** (2026-12-04): state is stored, with explicit
+  start/close endpoints; at most one Active sprint per project; Planned
+  sprints may overlap; the carryover target is the Planned sprint with the
+  earliest start date. Sprint membership over time is a `SprintWorkItem`
+  table (one row per stint, with exit reason and the sprint an item was
+  carried over from), so an item can have been in many sprints — see
+  `loom-data-model.md`.
 
 - **`Sprint`** — `projectId`, `name`, `startDate`, `endDate`, `capacity`
   (points). CRUD scoped under a project.
