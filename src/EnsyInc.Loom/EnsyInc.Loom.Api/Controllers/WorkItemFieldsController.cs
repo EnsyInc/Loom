@@ -83,7 +83,7 @@ public sealed class WorkItemFieldsController(
     /// <param name="fieldId">The field's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The value is cleared (or already was).</response>
-    /// <response code="400">The field is a MultiOption field - remove its options individually instead.</response>
+    /// <response code="400">The field is a MultiOption field - remove its options individually instead - or it is required, so its value can't be cleared.</response>
     /// <response code="404">No work item exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}")]
@@ -101,6 +101,7 @@ public sealed class WorkItemFieldsController(
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
             { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),
+            { HasError: true, Error: RequiredFieldCannotBeClearedError e } => BadRequest(ErrorResponses.RequiredFieldCannotBeClearedError(e.FieldId)),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -140,9 +141,11 @@ public sealed class WorkItemFieldsController(
     /// <param name="optionId">The option to deselect.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">The option is deselected (or already was).</response>
+    /// <response code="400">The field is required and this is its last selected option.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}/options/{optionId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RemoveMultiOptionValue(Guid workItemId, Guid fieldId, Guid optionId, CancellationToken ct)
     {
@@ -151,6 +154,7 @@ public sealed class WorkItemFieldsController(
         return result switch
         {
             { HasError: false } => NoContent(),
+            { HasError: true, Error: RequiredFieldCannotBeClearedError e } => BadRequest(ErrorResponses.RequiredFieldCannotBeClearedError(e.FieldId)),
             _ => throw new UnhandledResultErrorException(),
         };
     }

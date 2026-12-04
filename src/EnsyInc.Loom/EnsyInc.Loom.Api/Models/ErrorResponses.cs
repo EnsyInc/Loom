@@ -48,7 +48,17 @@ internal static class ErrorResponses
 
     public static readonly ErrorResponse ParentCycleDetectedError = new("ParentCycleDetected", "Setting this parent would create a cycle in the work item's ancestor chain.", []);
 
-    public static readonly ErrorResponse UnexpectedError = new("UnexpectedError", "An unexpected error occurred.", []);
+    public static readonly ErrorResponse WorkItemRelTypeNotFoundError = new("WorkItemRelTypeNotFound", "The requested relationship type was not found.", []);
+
+    public static readonly ErrorResponse WorkItemRelTypeInUseError = new("WorkItemRelTypeInUse", "The relationship type is used by at least one link and cannot be deleted.", []);
+
+    public static readonly ErrorResponse WorkItemRelTypeSymmetryLockedError = new("WorkItemRelTypeSymmetryLocked", "The relationship type is used by at least one link, so it can't switch between symmetric and directional.", []);
+
+    public static readonly ErrorResponse LinkTargetNotFoundError = new("LinkTargetNotFound", "The work item to link to was not found.", []);
+
+    public static readonly ErrorResponse WorkItemCannotLinkToItselfError = new("WorkItemCannotLinkToItself", "A work item cannot be linked to itself.", []);
+
+    public static readonly ErrorResponse UnexpectedError =new("UnexpectedError", "An unexpected error occurred.", []);
 
     public static ErrorResponse ValidationError(Dictionary<string, string> parameters)
         => new("ValidationError", "One or more fields failed validation.", parameters);
@@ -82,6 +92,15 @@ internal static class ErrorResponses
 
     public static ErrorResponse RequiredFieldMissingValueError(Guid fieldId)
         => new("RequiredFieldMissingValue", "A required field has no value.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse RequiredFieldCannotBeClearedError(Guid fieldId)
+        => new("RequiredFieldCannotBeCleared", "A required field's value cannot be cleared.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });
+
+    public static ErrorResponse WorkItemRelTypeNameAlreadyExistsError(Guid existingRelTypeId)
+        => new("WorkItemRelTypeNameAlreadyExists", "A relationship type with this name already exists.", new Dictionary<string, string> { ["ExistingRelationshipTypeId"] = existingRelTypeId.ToString() });
+
+    public static ErrorResponse WorkItemLinkAlreadyExistsError(Guid existingLinkId)
+        => new("WorkItemLinkAlreadyExists", "These work items are already linked with this relationship type.", new Dictionary<string, string> { ["ExistingLinkId"] = existingLinkId.ToString() });
 
     public static ErrorResponse DuplicateFieldValueError(Guid fieldId)
         => new("DuplicateFieldValue", "A value was supplied more than once for the same field.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });

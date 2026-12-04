@@ -1,8 +1,11 @@
 # Loom — Data Model
 
 Entity-relationship diagram of the core backend model, companion to
-[high-level-design.md](high-level-design.md). Only `Project` is implemented
-today; everything else here is design.
+[high-level-design.md](high-level-design.md). Implemented so far: `Project`,
+the `Tpl*` work item type templates and their links, `User`, `WorkItem`,
+`WorkItemField`, `WorkItemRelType` and `WorkItemRel` (phases 0–4 of
+[work-breakdown.md](work-breakdown.md)). History, sprints and saved queries
+are still design only.
 
 Design choices worth calling out before the diagram:
 
@@ -226,7 +229,11 @@ express them, otherwise in the service layer.
   - `(typeId, sourceId, targetId)` is unique and `sourceId <> targetId`.
   - A symmetric type (null `inverseName`) stores one canonical row, lower id
     as source, so `A relates-to B` and `B relates-to A` cannot both exist.
-- `WorkItemRelType`: `name` is unique.
+  - Deleting a work item removes the links on both of its ends.
+- `WorkItemRelType`: `name` is unique. It cannot be deleted while links use
+  it, and it cannot switch between symmetric and directional (null ↔
+  non-null `inverseName`) while links use it, since existing rows would no
+  longer follow the canonical-row rule. Renaming is always allowed.
 
 ## Notes
 
@@ -291,13 +298,17 @@ express them, otherwise in the service layer.
    hierarchy restricted by type (Epic → Story → Task), e.g. via an allowed
    parent type on `TplWorkItem`?
 3. **Removing a type from a project** while live items still use it: block
-   it, or allow it and leave the items as they are?
+   it, or allow it and leave the items as they are? *Decided 2026-12-04:
+   blocked (409) while any live item in the project uses the type.*
 4. **Sprint state and overlap.** Is a sprint's state (planned / active /
    closed) derived from its dates or stored explicitly? Can two sprints in
    the same project overlap?
 5. **Relationship pair rules.** Should a relationship type be restricted to
    certain pairs of work item types (e.g. only a Bug can block a Story)?
-   Not modeled yet; any pair is allowed.
+   *Decided 2026-12-04 (phase 4): no — any pair of items may use any
+   relationship type, including across projects. Revisit only if a real
+   workflow needs it; it would be a new link table between `WorkItemRelType`
+   and `TplWorkItem`, so nothing built now blocks adding it later.*
 6. **Saved queries.** Deferred until querying is designed. Custom field
    filters will run against the typed `WorkItemField` columns.
 7. **Board layouts.** Per-user column order can live in the front end at

@@ -10,4 +10,6 @@ public sealed record OptionNotValidForFieldError(Guid FieldId, Guid OptionId) : 
 
 public sealed record RequiredFieldMissingValueError(Guid FieldId) : Error(ErrorCodes.RequiredFieldMissingValueError, "A required field has no value.");
 
+public sealed record RequiredFieldCannotBeClearedError(Guid FieldId) : Error(ErrorCodes.RequiredFieldCannotBeClearedError, "A required field's value cannot be cleared.");
+
 public sealed record DuplicateFieldValueError(Guid FieldId) : Error(ErrorCodes.DuplicateFieldValueError, "A value was supplied more than once for the same field.");
