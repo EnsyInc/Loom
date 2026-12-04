@@ -5,6 +5,7 @@ public static class ErrorCodes
     #region Generic Errors
 
     public const string UnexpectedError = "[UnexpectedError]";
+    public const string ForbiddenError = "[ForbiddenError]";
 
     #endregion
 

@@ -6,4 +6,5 @@ public sealed record GetUserResponse(
     string LastName,
     string Email,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    bool IsAdmin);

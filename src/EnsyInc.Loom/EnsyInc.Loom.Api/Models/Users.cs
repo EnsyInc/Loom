@@ -9,6 +9,7 @@ namespace EnsyInc.Loom.Api.Models;
 /// <param name="Email">The user's email address.</param>
 /// <param name="CreatedAt">When the user first signed in, in UTC.</param>
 /// <param name="UpdatedAt">When the user's profile was last refreshed, in UTC. Populated when the user is created.</param>
+/// <param name="IsAdmin">Whether the signed-in user is a site admin (has the <c>Loom.Admin</c> app role).</param>
 [PublicAPI]
 public sealed record GetUserResponse(
     Guid Id,
@@ -16,4 +17,5 @@ public sealed record GetUserResponse(
     string LastName,
     string Email,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    bool IsAdmin);

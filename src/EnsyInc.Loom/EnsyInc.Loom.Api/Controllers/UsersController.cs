@@ -35,7 +35,7 @@ public sealed class UsersController(IUsersService usersService, ICurrentUserReso
 
         return result switch
         {
-            { HasError: false } => Ok(result.Data.ToPublicModel()),
+            { HasError: false } => Ok(result.Data.ToPublicModel(currentUserResolver.IsSiteAdmin())),
             { HasError: true, Error: UserNotFoundError } => NotFound(ErrorResponses.UserNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };

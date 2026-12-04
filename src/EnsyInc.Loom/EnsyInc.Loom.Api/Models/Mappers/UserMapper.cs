@@ -6,13 +6,14 @@ internal static class UserMapper
 {
     extension(User coreModel)
     {
-        public GetUserResponse ToPublicModel()
+        public GetUserResponse ToPublicModel(bool isAdmin)
             => new(
                 Id: coreModel.Id,
                 FirstName: coreModel.FirstName,
                 LastName: coreModel.LastName,
                 Email: coreModel.Email,
                 CreatedAt: coreModel.CreatedAt,
-                UpdatedAt: coreModel.UpdatedAt);
+                UpdatedAt: coreModel.UpdatedAt,
+                IsAdmin: isAdmin);
     }
 }

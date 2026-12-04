@@ -1,3 +1,4 @@
+using EnsyInc.Loom.Core.Models;
 using EnsyInc.Loom.Services.Abstractions;
 
 using EnsyNet.Core.Results;
@@ -17,4 +18,14 @@ internal sealed class CurrentUserResolver(
 
         return result.HasError ? Result.FromError<Guid>(result.Error) : Result.Ok(result.Data.Id);
     }
+
+    public async Task<Result<Caller>> GetCaller(CancellationToken ct)
+    {
+        var userId = await GetCurrentUserId(ct);
+
+        return userId.HasError ? Result.FromError<Caller>(userId.Error) : Result.Ok(new Caller(userId.Data, IsSiteAdmin()));
+    }
+
+    public bool IsSiteAdmin()
+        => httpContextAccessor.HttpContext!.User.HasClaim(LoomRoles.ClaimType, LoomRoles.SiteAdmin);
 }

@@ -2,6 +2,8 @@ namespace EnsyInc.Loom.Api.Models;
 
 internal static class ErrorResponses
 {
+    public static readonly ErrorResponse ForbiddenError = new("Forbidden", "You are not allowed to perform this action.", []);
+
     public static readonly ErrorResponse ProjectNotFoundError = new("ProjectNotFound", "The requested project was not found.", []);
 
     public static readonly ErrorResponse TplWorkItemStatusNotFoundError = new("TplWorkItemStatusNotFound", "The requested status was not found.", []);

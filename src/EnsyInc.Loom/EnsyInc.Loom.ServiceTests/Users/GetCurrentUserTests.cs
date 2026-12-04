@@ -75,6 +75,24 @@ public sealed class GetCurrentUserTests(ApiFixture fixture) : IAsyncDisposable
         Assert.Equal(newEmail, secondUser.Email);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetCurrentUser_IsAdminReflectsSiteAdminRole(bool isSiteAdmin)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var token = fixture.MockEntraIssuer.MintToken(Guid.NewGuid().ToString(), "Role", "User", $"{Guid.NewGuid()}@example.com", isSiteAdmin);
+        _userTokens.Add(token);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/users/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var response = await fixture.Client.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var user = await response.Content.ReadFromJsonAsync<GetUserResponse>(ApiFixture.JsonOptions, ct);
+        Assert.Equal(isSiteAdmin, user!.IsAdmin);
+    }
+
     [Fact]
     public async Task GetCurrentUser_NoTokenOrBadToken_ReturnsUnauthorized()
     {
