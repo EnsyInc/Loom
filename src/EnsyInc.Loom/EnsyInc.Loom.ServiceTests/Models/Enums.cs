@@ -51,6 +51,38 @@ public enum SprintState
     Closed = 2,
 }
 
+public enum FieldConditionOp
+{
+    Equals = 0,
+    Contains = 1,
+    Lt = 2,
+    Lte = 3,
+    Gt = 4,
+    Gte = 5,
+    Between = 6,
+    AnyOf = 7,
+    AllOf = 8,
+    IsEmpty = 9,
+    IsNotEmpty = 10,
+}
+
+public enum WorkItemSortBy
+{
+    Number = 0,
+    Title = 1,
+    Points = 2,
+    CreatedAt = 3,
+    UpdatedAt = 4,
+    Status = 5,
+    Field = 6,
+}
+
+public enum SortDirection
+{
+    Asc = 0,
+    Desc = 1,
+}
+
 public enum SprintExitReason
 {
     Completed = 0,

@@ -10,7 +10,7 @@ using EnsyNet.DataAccess.Abstractions.Errors;
 
 namespace EnsyInc.Loom.Services.Implementations;
 
-internal sealed class UsersService(IUserRepo userRepo) : IUsersService
+internal sealed class UsersService(IUserRepo userRepo, ISavedQueryRepo savedQueryRepo, IUnitOfWork unitOfWork) : IUsersService
 {
     public async Task<Result<User>> GetByEntraObjectId(string entraObjectId, CancellationToken ct)
     {
@@ -76,4 +76,26 @@ internal sealed class UsersService(IUserRepo userRepo) : IUsersService
 
         return Result.Ok(insertResult.Data.ToCoreModel());
     }
+
+    public Task<Result> SoftDeleteUser(Guid id, CancellationToken ct)
+        => unitOfWork.RunInTransaction(async () =>
+        {
+            var result = await userRepo.SoftDelete(id, ct);
+
+            if (result.HasError)
+            {
+                return result.Error switch
+                {
+                    DeleteOperationFailedError => Result.Ok(),
+                    _ => Result.FromError(new UnexpectedError()),
+                };
+            }
+
+            // The user's saved queries (private and shared) go with them. Zero matches is fine.
+            var savedQueriesResult = await savedQueryRepo.SoftDelete(q => q.OwnerId == id, ct);
+
+            return savedQueriesResult.HasError && savedQueriesResult.Error is not BulkDeleteOperationFailedError
+                ? Result.FromError(new UnexpectedError())
+                : Result.Ok();
+        }, ct);
 }

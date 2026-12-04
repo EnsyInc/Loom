@@ -10,7 +10,7 @@ using EnsyNet.DataAccess.Abstractions.Errors;
 
 namespace EnsyInc.Loom.Services.Implementations;
 
-internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, IUnitOfWork unitOfWork) : IProjectsService
+internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItemTypeRepo projectTypeRepo, ISprintRepo sprintRepo, ISavedQueryRepo savedQueryRepo, IUnitOfWork unitOfWork) : IProjectsService
 {
     public async Task<Result<IEnumerable<Project>>> ListProjects(CancellationToken ct)
     {
@@ -98,8 +98,15 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
 
             // The project's sprints go with it. Zero matches (no sprints) is fine.
             var sprintsResult = await sprintRepo.SoftDelete(s => s.ProjectId == id, ct);
+            if (sprintsResult.HasError && sprintsResult.Error is not BulkDeleteOperationFailedError)
+            {
+                return Result.FromError(new UnexpectedError());
+            }
 
-            return sprintsResult.HasError && sprintsResult.Error is not BulkDeleteOperationFailedError
+            // So do the saved queries tied to it (anyone's). Zero matches is fine.
+            var savedQueriesResult = await savedQueryRepo.SoftDelete(q => q.ProjectId == id, ct);
+
+            return savedQueriesResult.HasError && savedQueriesResult.Error is not BulkDeleteOperationFailedError
                 ? Result.FromError(new UnexpectedError())
                 : Result.Ok();
         }, ct);

@@ -15,16 +15,35 @@ using Moq;
 namespace EnsyInc.Loom.UnitTests.Services;
 
 // Only covers scenarios ServiceTests (black-box, against a real running instance) can't reach:
-// UpsertOnLogin's insert racing with a concurrent first login for the same entraObjectId, and the
-// update failing after a successful existence pre-check (the row vanishes in between).
+// UpsertOnLogin's insert racing with a concurrent first login for the same entraObjectId, the
+// update failing after a successful existence pre-check (the row vanishes in between), and
+// SoftDeleteUser racing with a concurrent delete or failing partway (so the transaction rolls back).
 public sealed class UsersServiceTests
 {
     private readonly Mock<IUserRepo> _userRepoMock = new();
+    private readonly Mock<ISavedQueryRepo> _savedQueryRepoMock = new();
+    private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly UsersService _sut;
+
+    private bool _inTransaction;
 
     public UsersServiceTests()
     {
-        _sut = new UsersService(_userRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.RunInTransaction(It.IsAny<Func<Task<Result>>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Func<Task<Result>> operation, CancellationToken _) =>
+            {
+                _inTransaction = true;
+                try
+                {
+                    return await operation();
+                }
+                finally
+                {
+                    _inTransaction = false;
+                }
+            });
+
+        _sut = new UsersService(_userRepoMock.Object, _savedQueryRepoMock.Object, _unitOfWorkMock.Object);
     }
 
     private static UserEntity CreateEntity(Guid? id = null, string entraObjectId = "entra-object-id")
@@ -69,5 +88,42 @@ public sealed class UsersServiceTests
 
         Assert.True(result.HasError);
         Assert.IsType<UserNotFoundError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SoftDeleteUser_SavedQueriesDeleteFails_ReturnsUnexpectedErrorFromTransaction()
+    {
+        var id = Guid.NewGuid();
+        _userRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "Deleting the user must run inside the transaction.");
+                return Result.Ok();
+            });
+        _savedQueryRepoMock.Setup(r => r.SoftDelete(It.IsAny<Expression<Func<SavedQueryEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Assert.True(_inTransaction, "Deleting the user's saved queries must run inside the user delete's transaction.");
+                return Result.FromError<int>(new UnexpectedError());
+            });
+
+        var result = await _sut.SoftDeleteUser(id, CancellationToken.None);
+
+        // Returned as an error from RunInTransaction, which rolls the user's delete back.
+        Assert.True(result.HasError);
+        Assert.IsType<UnexpectedError>(result.Error);
+    }
+
+    [Fact]
+    public async Task SoftDeleteUser_UserAlreadyDeletedConcurrently_ReturnsOk()
+    {
+        var id = Guid.NewGuid();
+        _userRepoMock.Setup(r => r.SoftDelete(id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError(new DeleteOperationFailedError()));
+
+        var result = await _sut.SoftDeleteUser(id, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        _savedQueryRepoMock.Verify(r => r.SoftDelete(It.IsAny<Expression<Func<SavedQueryEntity, bool>>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }
