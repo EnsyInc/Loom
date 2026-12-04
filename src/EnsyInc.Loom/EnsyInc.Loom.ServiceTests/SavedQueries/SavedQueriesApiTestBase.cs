@@ -22,6 +22,7 @@ public abstract class SavedQueriesApiTestBase(ApiFixture fixture) : WorkItemQuer
     protected async Task<OtherUser> CreateOtherUser(CancellationToken ct)
     {
         var token = Fixture.MockEntraIssuer.MintToken($"servicetests-{Guid.NewGuid()}", "Other", "User", $"{Guid.NewGuid()}@example.com");
+        TrackUserCleanup(token);
         var response = await Send(HttpMethod.Get, "/users/me", null, token, ct);
         response.EnsureSuccessStatusCode();
         var body = (await response.Content.ReadFromJsonAsync<GetUserResponse>(ApiFixture.JsonOptions, ct))!;

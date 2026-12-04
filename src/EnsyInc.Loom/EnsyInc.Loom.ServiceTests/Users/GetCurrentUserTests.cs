@@ -9,8 +9,21 @@ using EnsyInc.Loom.ServiceTests.Models;
 namespace EnsyInc.Loom.ServiceTests.Users;
 
 [Collection(ApiCollectionDefinition.Name)]
-public sealed class GetCurrentUserTests(ApiFixture fixture)
+public sealed class GetCurrentUserTests(ApiFixture fixture) : IAsyncDisposable
 {
+    // One token per provisioned user (never two for the same oid: deleting with the second would
+    // re-provision the user the first already deleted).
+    private readonly List<string> _userTokens = [];
+
+    public async ValueTask DisposeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var token in _userTokens)
+        {
+            await fixture.DeleteUser(token, ct);
+        }
+    }
+
     [Fact]
     public async Task GetCurrentUser_ValidToken_ReturnsProvisionedUser()
     {
@@ -20,6 +33,7 @@ public sealed class GetCurrentUserTests(ApiFixture fixture)
         var lastName = $"Last-{Guid.NewGuid()}";
         var email = $"{Guid.NewGuid()}@example.com";
         var token = fixture.MockEntraIssuer.MintToken(entraObjectId, firstName, lastName, email);
+        _userTokens.Add(token);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/users/me");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -40,6 +54,7 @@ public sealed class GetCurrentUserTests(ApiFixture fixture)
         var entraObjectId = Guid.NewGuid().ToString();
 
         var firstToken = fixture.MockEntraIssuer.MintToken(entraObjectId, "Original-First", "Original-Last", "original@example.com");
+        _userTokens.Add(firstToken);
         using var firstRequest = new HttpRequestMessage(HttpMethod.Get, "/users/me");
         firstRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", firstToken);
         var firstResponse = await fixture.Client.SendAsync(firstRequest, ct);

@@ -54,13 +54,15 @@ public sealed class ApiFixture : IAsyncLifetime, IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
+        // Runs once the whole collection is done, after every test class's own cleanup, so nothing still
+        // needs the default test user. Done while the mock issuer is still up to validate its token.
+        using (await Client.DeleteAsync("/users/me", CancellationToken.None)) { }
+
         Client.Dispose();
         UnauthenticatedClient.Dispose();
         MockEntraIssuer.Dispose();
-
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>Deletes the user <paramref name="token"/> belongs to (<c>DELETE /users/me</c>). Used by test cleanup.</summary>

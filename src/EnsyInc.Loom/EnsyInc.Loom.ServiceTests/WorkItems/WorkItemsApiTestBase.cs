@@ -26,6 +26,7 @@ public abstract class WorkItemsApiTestBase(ApiFixture fixture) : WorkItemTemplat
     protected async Task<Guid> CreateAnotherUser(CancellationToken ct)
     {
         var token = Fixture.MockEntraIssuer.MintToken($"servicetests-{Guid.NewGuid()}", "Other", "User", $"{Guid.NewGuid()}@example.com");
+        TrackUserCleanup(token);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/users/me");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
