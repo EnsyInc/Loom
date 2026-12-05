@@ -61,7 +61,7 @@ internal sealed class WorkItemHistoryService(
             return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(new UnexpectedError());
         }
 
-        var hidden = await GetLinkedItemsNotVisible(caller, changes.Data, ct);
+        var hidden = await GetReferencedItemsNotVisible(caller, changes.Data, ct);
         if (hidden.HasError)
         {
             return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(hidden.Error);
@@ -74,7 +74,7 @@ internal sealed class WorkItemHistoryService(
             .OrderBy(c => c.CreatedAt)
             .ThenBy(c => new SqlGuid(c.Id))
             .GroupBy(c => c.RevisionId)
-            .ToDictionary(g => g.Key, g => (IReadOnlyList<WorkItemRevisionChange>)[.. g.Select(c => c.ToCoreModel())]);
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<WorkItemRevisionChange>)[.. g.Select(c => Redact(c.ToCoreModel(), hidden.Data))]);
 
         // A revision whose only changes were hidden links (a link added or removed) would say nothing but
         // that something happened, so it is left out too.
@@ -91,16 +91,39 @@ internal sealed class WorkItemHistoryService(
         return Result.Ok(history);
     }
 
+    /// <summary>
+    /// A parent change is about the visible item itself, so it stays, but a side pointing at a parent the caller can't
+    /// see loses its ref id and value: they see that the parent changed, not to or from what.
+    /// </summary>
+    private static WorkItemRevisionChange Redact(WorkItemRevisionChange change, IReadOnlySet<Guid> hiddenItemIds)
+    {
+        if (change.Property != WorkItemRevisionProperty.Parent)
+        {
+            return change;
+        }
+
+        var hideOld = change.OldRefId is { } oldId && hiddenItemIds.Contains(oldId);
+        var hideNew = change.NewRefId is { } newId && hiddenItemIds.Contains(newId);
+
+        return change with
+        {
+            OldRefId = hideOld ? null : change.OldRefId,
+            OldValue = hideOld ? null : change.OldValue,
+            NewRefId = hideNew ? null : change.NewRefId,
+            NewValue = hideNew ? null : change.NewValue,
+        };
+    }
+
     private static bool IsHiddenLink(WorkItemRevisionChangeEntity change, IReadOnlySet<Guid> hiddenItemIds)
         => change.Property == WorkItemRevisionProperty.Link
             && ((change.OldRefId is { } oldId && hiddenItemIds.Contains(oldId))
                 || (change.NewRefId is { } newId && hiddenItemIds.Contains(newId)));
 
     /// <summary>
-    /// The items at the other end of the link changes that are (or, if deleted, were) in a project the caller can't
-    /// see: those changes are left out so the history doesn't reveal them. None for a site admin.
+    /// The work items referenced by link and parent changes that are (or, if deleted, were) in a project the caller
+    /// can't see, so the history doesn't reveal them. None for a site admin.
     /// </summary>
-    private async Task<Result<IReadOnlySet<Guid>>> GetLinkedItemsNotVisible(Caller caller, IEnumerable<WorkItemRevisionChangeEntity> changes, CancellationToken ct)
+    private async Task<Result<IReadOnlySet<Guid>>> GetReferencedItemsNotVisible(Caller caller, IEnumerable<WorkItemRevisionChangeEntity> changes, CancellationToken ct)
     {
         var visibility = await projectAccess.GetVisibleProjects(caller, ct);
         if (visibility.HasError)
@@ -109,7 +132,7 @@ internal sealed class WorkItemHistoryService(
         }
 
         var linkedIds = changes
-            .Where(c => c.Property == WorkItemRevisionProperty.Link)
+            .Where(c => c.Property is WorkItemRevisionProperty.Link or WorkItemRevisionProperty.Parent)
             .SelectMany(c => new[] { c.OldRefId, c.NewRefId })
             .OfType<Guid>()
             .ToHashSet();
