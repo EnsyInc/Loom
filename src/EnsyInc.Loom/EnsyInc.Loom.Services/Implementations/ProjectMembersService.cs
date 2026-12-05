@@ -157,7 +157,7 @@ internal sealed class ProjectMembersService(
     /// Runs <paramref name="write"/>, which demotes or removes <paramref name="membership"/>. If that is an Admin
     /// membership, the write only happens if the project has another Admin, and the check and the write run in one
     /// serializable transaction so two concurrent demotions of the last two Admins can't both pass the check. (The
-    /// loser deadlocks and fails; a deadlock that already rolled the transaction back is reported as unexpected.)
+    /// loser deadlocks; the unit of work reruns it, and its check then fails with <see cref="LastProjectAdminError"/>.)
     /// </summary>
     private async Task<Result> GuardLastAdmin(Guid projectId, ProjectMember membership, Func<Task<Result>> write, CancellationToken ct)
     {

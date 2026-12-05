@@ -138,21 +138,48 @@ public sealed class SetProjectMemberTests(ApiFixture fixture) : ProjectMembersAp
     {
         var ct = TestContext.Current.CancellationToken;
 
-        // A race may not happen on any one try, so try a few times; no try may leave the project without an Admin.
-        for (var attempt = 0; attempt < 5; attempt++)
+        // A race may not happen on any one try, so run many at once, in a few rounds: in each, every project's two
+        // Admins demote themselves at the same moment. No race may leave a project without an Admin, or fail with 500.
+        const int rounds = 3;
+        const int projectsPerRound = 10;
+        for (var round = 0; round < rounds; round++)
         {
-            var first = await CreateUser(ct);
-            var second = await CreateUser(ct);
-            var project = await CreateProjectAs(first.Token, ct);
-            await AddMember(project.Id, second.Id, ProjectRole.Admin, ct, first.Token);
+            var races = new List<(GetProjectResponse Project, TestUser First, TestUser Second)>();
+            for (var i = 0; i < projectsPerRound; i++)
+            {
+                var first = await CreateUser(ct);
+                var second = await CreateUser(ct);
+                var project = await CreateProjectAs(first.Token, ct);
+                await AddMember(project.Id, second.Id, ProjectRole.Admin, ct, first.Token);
+                races.Add((project, first, second));
+            }
 
-            var responses = await Task.WhenAll(
-                PutMember(project.Id, first.Id, ProjectRole.Viewer, first.Token, ct),
-                PutMember(project.Id, second.Id, ProjectRole.Viewer, second.Token, ct));
+            // Open a pooled connection per request up front, so no request is held back by a TLS handshake.
+            await Task.WhenAll(races.SelectMany(r => new[] { r.First, r.Second }).Select(async u =>
+            {
+                using var warmUp = await Send(HttpMethod.Get, "/users/me", null, u.Token, ct);
+            }));
 
-            Assert.Contains(responses, r => r.StatusCode == HttpStatusCode.OK);
-            Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
-            Assert.Single(await GetMembers(project.Id, ct), m => m.Role == ProjectRole.Admin);
+            // Every request waits on one gate, so they all start together.
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<HttpResponseMessage> Demote(Guid projectId, TestUser user)
+            {
+                await gate.Task;
+                return await PutMember(projectId, user.Id, ProjectRole.Viewer, user.Token, ct);
+            }
+
+            var pending = races.Select(r => Task.WhenAll(Demote(r.Project.Id, r.First), Demote(r.Project.Id, r.Second))).ToList();
+            gate.SetResult();
+            var outcomes = await Task.WhenAll(pending);
+
+            for (var i = 0; i < races.Count; i++)
+            {
+                Assert.All(outcomes[i], r => Assert.True(
+                    r.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict,
+                    $"Expected 200 or 409, got {(int)r.StatusCode}"));
+                Assert.Contains(outcomes[i], r => r.StatusCode == HttpStatusCode.OK);
+                Assert.Single(await GetMembers(races[i].Project.Id, ct), m => m.Role == ProjectRole.Admin);
+            }
         }
     }
 

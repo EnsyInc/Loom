@@ -5,18 +5,36 @@ using EnsyInc.Loom.DataAccess.Abstractions;
 using EnsyNet.Core.Results;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace EnsyInc.Loom.DataAccess.Implementations;
 
 internal sealed class UnitOfWork(LoomDbContext dbContext) : IUnitOfWork
 {
-    public Task<Result> RunInTransaction(Func<Task<Result>> operation, CancellationToken ct)
-        => Run(operation, IsolationLevel.ReadCommitted, ct);
+    /// <summary>How many times an operation runs at most when the server keeps aborting its transaction.</summary>
+    private const int MaxAttempts = 3;
 
-    public Task<Result> RunInSerializableTransaction(Func<Task<Result>> operation, CancellationToken ct)
-        => Run(operation, IsolationLevel.Serializable, ct);
+    public async Task<Result> RunInTransaction(Func<Task<Result>> operation, CancellationToken ct)
+        => (await RunOnce(operation, IsolationLevel.ReadCommitted, ct)).Result;
 
-    private Task<Result> Run(Func<Task<Result>> operation, IsolationLevel isolationLevel, CancellationToken ct)
+    public async Task<Result> RunInSerializableTransaction(Func<Task<Result>> operation, CancellationToken ct)
+    {
+        // Serializable transactions that check and then write deadlock by design when they race: one is chosen as the
+        // victim and rolled back by the server. The repos turn the SqlException into an error result, so EF's execution
+        // strategy never sees it to retry; rerun the whole operation here instead. The rerun starts after the winning
+        // transaction released its locks, so it sees the winner's writes (e.g. a guard that passed before now fails).
+        for (var attempt = 1; ; attempt++)
+        {
+            var (result, abortedByServer) = await RunOnce(operation, IsolationLevel.Serializable, ct);
+
+            if (!abortedByServer || attempt == MaxAttempts)
+            {
+                return result;
+            }
+        }
+    }
+
+    private Task<(Result Result, bool AbortedByServer)> RunOnce(Func<Task<Result>> operation, IsolationLevel isolationLevel, CancellationToken ct)
     {
         // LoomDbContext is configured with EnableRetryOnFailure(), whose execution strategy
         // doesn't allow manually-opened transactions unless the whole attempt (including the
@@ -34,20 +52,37 @@ internal sealed class UnitOfWork(LoomDbContext dbContext) : IUnitOfWork
 
                 if (result.HasError)
                 {
+                    if (IsAbortedByServer(transaction))
+                    {
+                        // Already rolled back; rolling back again would throw.
+                        return (result, true);
+                    }
+
                     await transaction.RollbackAsync(ct);
-                    return result;
+                    return (result, false);
                 }
 
                 await transaction.CommitAsync(ct);
-                return result;
+                return (result, false);
             }
             catch (Exception)
             {
                 // Not logged here: the exception still propagates and the Api's GlobalExceptionHandler
                 // logs every unhandled exception it receives, so logging here too would double it up.
-                await transaction.RollbackAsync(ct);
+                if (!IsAbortedByServer(transaction))
+                {
+                    await transaction.RollbackAsync(ct);
+                }
+
                 throw;
             }
         });
     }
+
+    /// <summary>
+    /// Whether the server already rolled the transaction back (e.g. it was chosen as a deadlock victim, SQL error 1205):
+    /// the ADO.NET transaction then no longer has a connection.
+    /// </summary>
+    private static bool IsAbortedByServer(IDbContextTransaction transaction)
+        => transaction.GetDbTransaction().Connection is null;
 }
