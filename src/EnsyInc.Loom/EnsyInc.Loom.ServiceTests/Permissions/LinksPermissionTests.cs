@@ -87,6 +87,26 @@ public sealed class LinksPermissionTests(ApiFixture fixture) : PermissionsApiTes
         Assert.Equal([visibleLink.Id, hiddenLink.Id], afterJoining.Links.Select(l => l.Id));
     }
 
+    [Fact]
+    public async Task DeleteLink_OtherItemInProjectNotVisible_LeavesLinkInPlace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var s = await CreateScenario(ct);
+        var relType = await CreateRelationshipType($"blocks-{Guid.NewGuid()}", $"is blocked by-{Guid.NewGuid()}", ct);
+        var (otherProject, otherType, _, _) = await CreateReadyProjectAndType(ct);
+        var otherItem = await CreateWorkItem(otherProject.Id, otherType.Id, $"Item-{Guid.NewGuid()}", ct: ct);
+        var hiddenLink = await CreateLink(s.Item.Id, relType.Id, otherItem.Id, ct);
+        var linkUrl = $"/work-items/{s.Item.Id}/links/{hiddenLink.Id}";
+
+        // Not visible is not found, and deleting what isn't there succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, linkUrl, null, s.Contributor.Token, ct), HttpStatusCode.NoContent, ct);
+        Assert.Equal([hiddenLink.Id], (await GetLinks(s.Item.Id, ct)).Select(l => l.Id));
+
+        await AddMember(otherProject.Id, s.Contributor.Id, ProjectRole.Viewer, ct);
+        await AssertStatus(await Send(HttpMethod.Delete, linkUrl, null, s.Contributor.Token, ct), HttpStatusCode.NoContent, ct);
+        Assert.Empty(await GetLinks(s.Item.Id, ct));
+    }
+
     /// <summary>Creates a link as the user <paramref name="token"/> belongs to; it is removed on dispose by the test user.</summary>
     private async Task<GetWorkItemLinkResponse> CreateLinkAs(string token, Guid workItemId, CreateWorkItemLinkRequest request, CancellationToken ct)
     {

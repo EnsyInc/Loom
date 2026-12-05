@@ -170,6 +170,22 @@ internal sealed class WorkItemLinksService(
             return Result.Ok();
         }
 
+        // A link to an item the caller can't see is left out of their list, so to them it isn't there either.
+        // (A site admin sees everything.)
+        if (!caller.IsSiteAdmin)
+        {
+            var otherVisible = await IsOtherEndVisible(caller, workItemId, existing.Data, ct);
+            if (otherVisible.HasError)
+            {
+                return Result.FromError(otherVisible.Error);
+            }
+
+            if (!otherVisible.Data)
+            {
+                return Result.Ok();
+            }
+        }
+
         var rel = existing.Data.ToCoreModel();
 
         // A link's type can't be deleted while the link exists.
@@ -288,6 +304,29 @@ internal sealed class WorkItemLinksService(
 
         return Result.Ok<IReadOnlyList<WorkItemRelEntity>>(
             [.. rels.Where(r => visibleIds.Contains(r.SourceId == workItemId ? r.TargetId : r.SourceId))]);
+    }
+
+    /// <summary>Whether the caller can see the project of the item at the other end of <paramref name="rel"/> from <paramref name="workItemId"/>.</summary>
+    private async Task<Result<bool>> IsOtherEndVisible(Caller caller, Guid workItemId, WorkItemRelEntity rel, CancellationToken ct)
+    {
+        var otherId = rel.SourceId == workItemId ? rel.TargetId : rel.SourceId;
+        var otherProjectId = await workItemRepo.GetProjectIdIncludingDeleted(otherId, ct);
+        if (otherProjectId.HasError)
+        {
+            return Result.FromError<bool>(otherProjectId.Error);
+        }
+
+        if (otherProjectId.Data is not { } projectId)
+        {
+            // Can't happen (links only join items that existed); nothing to hide then.
+            return Result.Ok(true);
+        }
+
+        var role = await projectAccess.GetEffectiveRole(caller, projectId, ct);
+
+        return role.HasError
+            ? Result.FromError<bool>(role.Error)
+            : Result.Ok(role.Data is not null);
     }
 
     private async Task<Result> RecordOnBothItems(IReadOnlyList<(Guid WorkItemId, RevisionChange Change)> changes, Guid actorId, CancellationToken ct)
