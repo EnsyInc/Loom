@@ -453,15 +453,20 @@ express them, otherwise in the service layer.
    - A project is **visible only to its members and site admins**. Lists and
      queries leave out other projects' items; a shared saved query runs with
      each caller's own visibility.
-   - Anything in a project the caller can't see returns **404**; visible but
-     not allowed returns **403**.
+   - Anything in a project the caller can't see returns **404**, except
+     deletes, which return **204** and change nothing (the same as deleting
+     something that doesn't exist); visible but not allowed returns **403**.
+     History also hides links and parents in projects the caller can't see.
    - Any signed-in user can create a project and becomes its `Admin`.
      Projects created before phase 8 have no members.
-   - The last `Admin` of a project can't be removed or demoted. Deleting a
+   - The last `Admin` of a project can't be removed or demoted (the check and
+     the write run in one serializable transaction). Deleting a
      project or a user removes the matching memberships.
    - A link across projects needs `Contributor` on the source item's project
      and `Viewer` on the target's.
-   - Checks run in the service layer (the project an item belongs to is
-     only known there), through one access helper.
+   - Project checks run in the service layer (the project an item belongs
+     to is only known there), through one access helper. The site-admin-only
+     configuration endpoints use an ASP.NET `SiteAdmin` policy, so a
+     non-admin gets 403 before the request body is validated.
 10. **Comments.** A transition guard like "requires a comment" implies a
     `Comment` entity that does not exist yet.

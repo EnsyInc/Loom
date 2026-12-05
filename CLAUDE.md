@@ -92,7 +92,8 @@ All controllers are `[Authorize]` (Microsoft Entra ID JWT bearer); a `User` row 
 Authorization (phase 8) runs in the **services**, not ASP.NET policies: the Api builds a `Caller` (user id + whether the token carries the `Loom.Admin` app role) and passes it to service methods, which check it through the one access helper.
 - **Site admins** (`Loom.Admin`) can do everything; only they can change types, statuses, workflows, fields, options and relationship types, or delete other users.
 - **Project roles** come from `ProjectMember`: `Viewer` reads, `Contributor` also changes work items, field values, links and sprints, `Admin` also manages the project, its type opt-ins and its members. A project's creator becomes its `Admin`.
-- A project the caller can't see returns its **404** NotFound error (never 403, so existence doesn't leak); visible but not allowed returns **403** (`ForbiddenError`). Lists and queries silently leave out projects the caller can't see.
+- A project the caller can't see returns its **404** NotFound error (never 403, so existence doesn't leak) — except deletes, which return **204** and do nothing, exactly like deleting something missing (`ProjectAccess.RequireForDelete`); visible but not allowed returns **403** (`ForbiddenError`). Lists, queries and history silently leave out projects the caller can't see.
+- Site-admin-only configuration mutations are gated by the ASP.NET `SiteAdmin` policy on the controller actions (so 403 comes before body validation), on top of the service-level check.
 - Every new project-scoped endpoint must go through the access helper. ServiceTests' main user is minted as a site admin, so permission tests must mint extra users without the role.
 
 ## Dependency audit

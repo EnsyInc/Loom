@@ -285,8 +285,9 @@ are added") — **open question 9**.
   Entra app role `Loom.Admin` and alone manage the shared configuration;
   `ProjectMember` gives `Admin` / `Contributor` / `Viewer` per project;
   projects are visible only to members and site admins (404 when not
-  visible, 403 when visible but not allowed); checks run in the services
-  through one access helper — see `loom-data-model.md`.
+  visible — 204 no-op for deletes — and 403 when visible but not allowed);
+  project checks run in the services through one access helper, site-admin
+  checks through a `SiteAdmin` policy — see `loom-data-model.md`.
 
 - No project-membership or role table exists yet. Minimum viable model:
   a `ProjectMember` link (`projectId`, `userId`, `role`) with at least two
