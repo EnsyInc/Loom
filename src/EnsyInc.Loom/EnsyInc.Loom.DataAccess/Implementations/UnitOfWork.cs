@@ -1,3 +1,5 @@
+using System.Data;
+
 using EnsyInc.Loom.DataAccess.Abstractions;
 
 using EnsyNet.Core.Results;
@@ -9,6 +11,12 @@ namespace EnsyInc.Loom.DataAccess.Implementations;
 internal sealed class UnitOfWork(LoomDbContext dbContext) : IUnitOfWork
 {
     public Task<Result> RunInTransaction(Func<Task<Result>> operation, CancellationToken ct)
+        => Run(operation, IsolationLevel.ReadCommitted, ct);
+
+    public Task<Result> RunInSerializableTransaction(Func<Task<Result>> operation, CancellationToken ct)
+        => Run(operation, IsolationLevel.Serializable, ct);
+
+    private Task<Result> Run(Func<Task<Result>> operation, IsolationLevel isolationLevel, CancellationToken ct)
     {
         // LoomDbContext is configured with EnableRetryOnFailure(), whose execution strategy
         // doesn't allow manually-opened transactions unless the whole attempt (including the
@@ -18,7 +26,7 @@ internal sealed class UnitOfWork(LoomDbContext dbContext) : IUnitOfWork
 
         return strategy.ExecuteAsync(async () =>
         {
-            await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(isolationLevel, ct);
 
             try
             {

@@ -14,6 +14,7 @@ internal sealed class ProjectMembersService(
     IProjectRepo projectRepo,
     IProjectMemberRepo memberRepo,
     IUserRepo userRepo,
+    IUnitOfWork unitOfWork,
     ProjectAccess projectAccess) : IProjectMembersService
 {
     public async Task<Result<IEnumerable<ProjectMemberWithUser>>> ListMembers(Caller caller, Guid projectId, CancellationToken ct)
@@ -99,19 +100,14 @@ internal sealed class ProjectMembersService(
             return Result.Ok(new ProjectMemberWithUser(current, user.Data.ToCoreModel()));
         }
 
-        if (current.Role == ProjectRole.Admin)
+        var changed = await GuardLastAdmin(projectId, current, async () =>
         {
-            var guard = await EnsureAnotherAdmin(projectId, current.Id, ct);
-            if (guard.HasError)
-            {
-                return Result.FromError<ProjectMemberWithUser>(guard.Error);
-            }
-        }
-
-        var update = await memberRepo.Update(current.Id, updates => updates.AddUpdate(m => m.Role, _ => role), ct);
-        if (update.HasError)
+            var update = await memberRepo.Update(current.Id, updates => updates.AddUpdate(m => m.Role, _ => role), ct);
+            return update.HasError ? Result.FromError(new UnexpectedError()) : Result.Ok();
+        }, ct);
+        if (changed.HasError)
         {
-            return Result.FromError<ProjectMemberWithUser>(new UnexpectedError());
+            return Result.FromError<ProjectMemberWithUser>(changed.Error);
         }
 
         return Result.Ok(new ProjectMemberWithUser(current with { Role = role, UpdatedAt = DateTime.UtcNow }, user.Data.ToCoreModel()));
@@ -147,20 +143,34 @@ internal sealed class ProjectMembersService(
                 : Result.FromError(new UnexpectedError());
         }
 
-        if (existing.Data.Role == ProjectRole.Admin)
+        return await GuardLastAdmin(projectId, existing.Data.ToCoreModel(), async () =>
         {
-            var guard = await EnsureAnotherAdmin(projectId, existing.Data.Id, ct);
-            if (guard.HasError)
-            {
-                return guard;
-            }
+            var delete = await memberRepo.SoftDelete(existing.Data.Id, ct);
+
+            return delete.HasError && delete.Error is not DeleteOperationFailedError
+                ? Result.FromError(new UnexpectedError())
+                : Result.Ok();
+        }, ct);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="write"/>, which demotes or removes <paramref name="membership"/>. If that is an Admin
+    /// membership, the write only happens if the project has another Admin, and the check and the write run in one
+    /// serializable transaction so two concurrent demotions of the last two Admins can't both pass the check. (The
+    /// loser deadlocks and fails; a deadlock that already rolled the transaction back is reported as unexpected.)
+    /// </summary>
+    private async Task<Result> GuardLastAdmin(Guid projectId, ProjectMember membership, Func<Task<Result>> write, CancellationToken ct)
+    {
+        if (membership.Role != ProjectRole.Admin)
+        {
+            return await write();
         }
 
-        var delete = await memberRepo.SoftDelete(existing.Data.Id, ct);
-
-        return delete.HasError && delete.Error is not DeleteOperationFailedError
-            ? Result.FromError(new UnexpectedError())
-            : Result.Ok();
+        return await unitOfWork.RunInSerializableTransaction(async () =>
+        {
+            var guard = await EnsureAnotherAdmin(projectId, membership.Id, ct);
+            return guard.HasError ? guard : await write();
+        }, ct);
     }
 
     /// <summary>Fails with <see cref="LastProjectAdminError"/> unless the project has an Admin other than membership <paramref name="membershipId"/>.</summary>

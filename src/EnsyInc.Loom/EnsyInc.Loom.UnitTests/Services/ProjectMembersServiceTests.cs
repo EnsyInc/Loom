@@ -24,7 +24,7 @@ public sealed class ProjectMembersServiceTests
 
     public ProjectMembersServiceTests()
     {
-        _sut = new ProjectMembersService(_projectRepoMock.Object, _memberRepoMock.Object, _userRepoMock.Object, new ProjectAccess(_memberRepoMock.Object));
+        _sut = new ProjectMembersService(_projectRepoMock.Object, _memberRepoMock.Object, _userRepoMock.Object, new Mock<IUnitOfWork>().Object, new ProjectAccess(_memberRepoMock.Object));
     }
 
     [Fact]

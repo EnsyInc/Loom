@@ -134,6 +134,29 @@ public sealed class SetProjectMemberTests(ApiFixture fixture) : ProjectMembersAp
     }
 
     [Fact]
+    public async Task SetMember_LastTwoAdminsDemotedConcurrently_OneAdminRemains()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        // A race may not happen on any one try, so try a few times; no try may leave the project without an Admin.
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var first = await CreateUser(ct);
+            var second = await CreateUser(ct);
+            var project = await CreateProjectAs(first.Token, ct);
+            await AddMember(project.Id, second.Id, ProjectRole.Admin, ct, first.Token);
+
+            var responses = await Task.WhenAll(
+                PutMember(project.Id, first.Id, ProjectRole.Viewer, first.Token, ct),
+                PutMember(project.Id, second.Id, ProjectRole.Viewer, second.Token, ct));
+
+            Assert.Contains(responses, r => r.StatusCode == HttpStatusCode.OK);
+            Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
+            Assert.Single(await GetMembers(project.Id, ct), m => m.Role == ProjectRole.Admin);
+        }
+    }
+
+    [Fact]
     public async Task SetMember_DemotingAnAdminWhenAnotherRemains_Returns200()
     {
         var ct = TestContext.Current.CancellationToken;
