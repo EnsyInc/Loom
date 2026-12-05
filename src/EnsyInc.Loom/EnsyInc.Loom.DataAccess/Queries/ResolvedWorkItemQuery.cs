@@ -15,6 +15,12 @@ public sealed record ResolvedWorkItemQuery
     /// </summary>
     public Guid? ScopeProjectId { get; init; }
 
+    /// <summary>
+    /// The projects whose items the caller may see, ANDed in on top of everything else; null for a caller who can
+    /// see every project (a site admin). Empty means nothing matches.
+    /// </summary>
+    public IReadOnlyCollection<Guid>? VisibleProjectIds { get; init; }
+
     public IReadOnlyList<Guid>? ProjectIds { get; init; }
 
     public IReadOnlyList<Guid>? TypeIds { get; init; }

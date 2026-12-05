@@ -42,6 +42,12 @@ internal sealed class WorkItemQueryRepo(LoomDbContext dbContext, ILogger<WorkIte
     {
         var items = dbContext.WorkItems.Where(w => w.DeletedAt == null);
 
+        if (query.VisibleProjectIds is { } visibleProjectIds)
+        {
+            var ids = visibleProjectIds.ToList();
+            items = items.Where(w => ids.Contains(w.ProjectId));
+        }
+
         if (query.ScopeProjectId is { } scopeProjectId)
         {
             items = items.Where(w => w.ProjectId == scopeProjectId);

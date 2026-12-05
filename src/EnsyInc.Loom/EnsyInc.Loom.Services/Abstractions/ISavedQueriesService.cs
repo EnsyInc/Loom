@@ -21,16 +21,18 @@ public interface ISavedQueriesService
     public Task<Result<SavedQuery>> GetSavedQuery(Guid id, Guid callerId, CancellationToken ct);
 
     /// <summary>
-    /// Saves a new query owned by <see cref="SavedQuery.OwnerId"/>, after validating its project, filter and sort.
+    /// Saves a new query owned by <see cref="SavedQuery.OwnerId"/> (the caller), after validating its project, filter
+    /// and sort. A project the caller can't see is reported as not found.
     /// </summary>
-    public Task<Result<SavedQuery>> CreateSavedQuery(SavedQuery query, CancellationToken ct);
+    public Task<Result<SavedQuery>> CreateSavedQuery(Caller caller, SavedQuery query, CancellationToken ct);
 
     /// <summary>
-    /// Replaces a saved query's name, project, sharing, filter and sort. Only its owner can do this.
+    /// Replaces a saved query's name, project, sharing, filter and sort. Only its owner can do this. A project the
+    /// caller can't see is reported as not found.
     /// </summary>
     public Task<Result<SavedQuery>> UpdateSavedQuery(
         Guid id,
-        Guid callerId,
+        Caller caller,
         string name,
         Guid? projectId,
         bool isShared,
@@ -45,9 +47,9 @@ public interface ISavedQueriesService
     public Task<Result> SoftDeleteSavedQuery(Guid id, Guid callerId, CancellationToken ct);
 
     /// <summary>
-    /// Runs a saved query the caller can see, as the caller (whom <c>me</c> stands for), restricted to its
-    /// project when it is tied to one. Conditions that no longer validate (e.g. a field or option deleted
-    /// since it was saved) match nothing and add a warning.
+    /// Runs a saved query the caller can see, as the caller (whom <c>me</c> stands for, and whose project visibility
+    /// applies, whoever owns the query), restricted to its project when it is tied to one. Conditions that no longer
+    /// validate (e.g. a field or option deleted since it was saved) match nothing and add a warning.
     /// </summary>
-    public Task<Result<WorkItemQueryPage>> RunSavedQuery(Guid id, Guid callerId, QueryPaging paging, CancellationToken ct);
+    public Task<Result<WorkItemQueryPage>> RunSavedQuery(Guid id, Caller caller, QueryPaging paging, CancellationToken ct);
 }

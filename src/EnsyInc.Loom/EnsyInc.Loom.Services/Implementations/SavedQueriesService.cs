@@ -13,7 +13,8 @@ namespace EnsyInc.Loom.Services.Implementations;
 internal sealed class SavedQueriesService(
     ISavedQueryRepo savedQueryRepo,
     IProjectRepo projectRepo,
-    IWorkItemQueriesService queriesService) : ISavedQueriesService
+    IWorkItemQueriesService queriesService,
+    ProjectAccess projectAccess) : ISavedQueriesService
 {
     public async Task<Result<IEnumerable<SavedQuery>>> ListSavedQueries(Guid callerId, Guid? projectId, CancellationToken ct)
     {
@@ -55,9 +56,9 @@ internal sealed class SavedQueriesService(
             : Result.FromError<SavedQuery>(new SavedQueryNotFoundError());
     }
 
-    public async Task<Result<SavedQuery>> CreateSavedQuery(SavedQuery query, CancellationToken ct)
+    public async Task<Result<SavedQuery>> CreateSavedQuery(Caller caller, SavedQuery query, CancellationToken ct)
     {
-        var valid = await EnsureValid(query.ProjectId, query.Filter, query.Sort, ct);
+        var valid = await EnsureValid(caller, query.ProjectId, query.Filter, query.Sort, ct);
         if (valid.HasError)
         {
             return Result.FromError<SavedQuery>(valid.Error);
@@ -79,7 +80,7 @@ internal sealed class SavedQueriesService(
 
     public async Task<Result<SavedQuery>> UpdateSavedQuery(
         Guid id,
-        Guid callerId,
+        Caller caller,
         string name,
         Guid? projectId,
         bool isShared,
@@ -87,18 +88,18 @@ internal sealed class SavedQueriesService(
         WorkItemSort? sort,
         CancellationToken ct)
     {
-        var existing = await GetSavedQuery(id, callerId, ct);
+        var existing = await GetSavedQuery(id, caller.UserId, ct);
         if (existing.HasError)
         {
             return Result.FromError<SavedQuery>(existing.Error);
         }
 
-        if (existing.Data.OwnerId != callerId)
+        if (existing.Data.OwnerId != caller.UserId)
         {
             return Result.FromError<SavedQuery>(new SavedQueryNotOwnerError());
         }
 
-        var valid = await EnsureValid(projectId, filter, sort, ct);
+        var valid = await EnsureValid(caller, projectId, filter, sort, ct);
         if (valid.HasError)
         {
             return Result.FromError<SavedQuery>(valid.Error);
@@ -118,7 +119,7 @@ internal sealed class SavedQueriesService(
             return updateResult.Error switch
             {
                 UpdateOperationFailedError => Result.FromError<SavedQuery>(new SavedQueryNotFoundError()),
-                UniqueConstraintViolationError => await BuildNameAlreadyExistsError(callerId, name, ct),
+                UniqueConstraintViolationError => await BuildNameAlreadyExistsError(caller.UserId, name, ct),
                 _ => Result.FromError<SavedQuery>(new UnexpectedError()),
             };
         }
@@ -163,9 +164,9 @@ internal sealed class SavedQueriesService(
         return Result.Ok();
     }
 
-    public async Task<Result<WorkItemQueryPage>> RunSavedQuery(Guid id, Guid callerId, QueryPaging paging, CancellationToken ct)
+    public async Task<Result<WorkItemQueryPage>> RunSavedQuery(Guid id, Caller caller, QueryPaging paging, CancellationToken ct)
     {
-        var existing = await GetSavedQuery(id, callerId, ct);
+        var existing = await GetSavedQuery(id, caller.UserId, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItemQueryPage>(existing.Error);
@@ -177,7 +178,7 @@ internal sealed class SavedQueriesService(
             query.Filter,
             query.Sort,
             query.ProjectId,
-            callerId,
+            caller,
             paging,
             InvalidConditionHandling.MatchNothing,
             ct);
@@ -186,7 +187,11 @@ internal sealed class SavedQueriesService(
     private static bool IsVisibleTo(SavedQuery query, Guid callerId)
         => query.OwnerId == callerId || query.IsShared;
 
-    private async Task<Result> EnsureValid(Guid? projectId, WorkItemFilter filter, WorkItemSort? sort, CancellationToken ct)
+    /// <summary>
+    /// Checks the query's project, if it has one, exists and the caller can see it (else <see cref="ProjectNotFoundError"/>),
+    /// then validates its filter and sort.
+    /// </summary>
+    private async Task<Result> EnsureValid(Caller caller, Guid? projectId, WorkItemFilter filter, WorkItemSort? sort, CancellationToken ct)
     {
         if (projectId is { } pid)
         {
@@ -196,6 +201,12 @@ internal sealed class SavedQueriesService(
                 return project.Error is EntityNotFoundError<ProjectEntity>
                     ? Result.FromError(new ProjectNotFoundError())
                     : Result.FromError(new UnexpectedError());
+            }
+
+            var access = await projectAccess.RequireView(caller, pid, ct);
+            if (access.HasError)
+            {
+                return access;
             }
         }
 

@@ -56,6 +56,8 @@ public sealed class GetSavedQueryResultsTests(ApiFixture fixture) : SavedQueries
         var (project, type, _, _) = await CreateReadyProjectAndType(ct);
         var me = await GetCurrentUserId(ct);
         var other = await CreateOtherUser(ct);
+        // The other user isn't a site admin, so needs to see the project to tie their query to it.
+        (await Send(HttpMethod.Put, $"/projects/{project.Id}/members/{other.Id}", new SetProjectMemberRequest(ProjectRole.Viewer), null, ct)).EnsureSuccessStatusCode();
         var mine = await CreateWorkItem(project.Id, type.Id, "Mine", assignedToId: me, ct: ct);
         var theirs = await CreateWorkItem(project.Id, type.Id, "Theirs", assignedToId: other.Id, ct: ct);
         var saved = await CreateSavedQuery(

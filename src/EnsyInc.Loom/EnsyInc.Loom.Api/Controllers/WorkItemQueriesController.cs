@@ -29,7 +29,8 @@ public sealed class WorkItemQueriesController(
     /// <summary>
     /// Runs a structured work item query and returns one page of the results. <c>me</c> (in
     /// <c>assignee.me</c> and User-field conditions) stands for the signed-in caller; <c>sprint.active</c>
-    /// matches items in the active sprint of their own project.
+    /// matches items in the active sprint of their own project. Only items of projects the signed-in user
+    /// can see match (every project for a site admin), and the total counts only those.
     /// </summary>
     /// <param name="request">The filter and sort.</param>
     /// <param name="offset">How many matching items to skip. 0 or greater; defaults to 0.</param>
@@ -68,7 +69,7 @@ public sealed class WorkItemQueriesController(
             request.Filter.ToCoreModel(),
             request.Sort?.ToCoreModel(),
             scopeProjectId: null,
-            caller.Data.UserId,
+            caller.Data,
             new QueryPaging(offset, limit),
             InvalidConditionHandling.Reject,
             ct);

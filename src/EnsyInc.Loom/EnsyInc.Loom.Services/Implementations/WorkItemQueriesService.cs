@@ -13,7 +13,8 @@ internal sealed class WorkItemQueriesService(
     IWorkItemQueryRepo queryRepo,
     ITplWorkItemFieldRepo fieldRepo,
     ITplWorkItemFieldOptionRepo optionRepo,
-    IUserRepo userRepo) : IWorkItemQueriesService
+    IUserRepo userRepo,
+    ProjectAccess projectAccess) : IWorkItemQueriesService
 {
     public async Task<Result> ValidateQuery(WorkItemFilter filter, WorkItemSort? sort, CancellationToken ct)
     {
@@ -33,12 +34,12 @@ internal sealed class WorkItemQueriesService(
         WorkItemFilter filter,
         WorkItemSort? sort,
         Guid? scopeProjectId,
-        Guid callerId,
+        Caller caller,
         QueryPaging paging,
         InvalidConditionHandling handling,
         CancellationToken ct)
     {
-        var validation = await Validate(filter, sort, callerId, ct);
+        var validation = await Validate(filter, sort, caller.UserId, ct);
         if (validation.HasError)
         {
             return Result.FromError<WorkItemQueryPage>(validation.Error);
@@ -50,14 +51,21 @@ internal sealed class WorkItemQueriesService(
             return Result.FromError<WorkItemQueryPage>(new WorkItemQueryInvalidError(ToErrors(issues)));
         }
 
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<WorkItemQueryPage>(visibility.Error);
+        }
+
         var query = new ResolvedWorkItemQuery
         {
             ScopeProjectId = scopeProjectId,
+            VisibleProjectIds = visibility.Data.IsUnrestricted ? null : visibility.Data.ProjectIds,
             ProjectIds = filter.ProjectIds,
             TypeIds = filter.TypeIds,
             StatusIds = filter.StatusIds,
             StatusCategories = filter.StatusCategories,
-            Assignee = filter.Assignee is { } assignee ? ResolveAssignee(assignee, callerId) : null,
+            Assignee = filter.Assignee is { } assignee ? ResolveAssignee(assignee, caller.UserId) : null,
             Sprint = filter.Sprint is { } sprint ? new ResolvedSprintFilter(sprint.SprintIds ?? [], sprint.Active, sprint.Backlog) : null,
             ParentIds = filter.ParentIds,
             FieldPredicates = validation.Data.FieldPredicates,
