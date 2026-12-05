@@ -82,7 +82,7 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
         {
             return transactionResult.Error switch
             {
-                UniqueConstraintViolationError => await BuildKeyAlreadyExistsError(project.Key, ct),
+                UniqueConstraintViolationError => await BuildKeyAlreadyExistsError(caller, project.Key, ct),
                 _ => Result.FromError<Project>(new UnexpectedError()),
             };
         }
@@ -201,12 +201,22 @@ internal sealed class ProjectsService(IProjectRepo projectRepo, IProjectWorkItem
             : Result.Ok(result.Data.ToCoreModel());
     }
 
-    private async Task<Result<Project>> BuildKeyAlreadyExistsError(string key, CancellationToken ct)
+    /// <summary>The clash, naming the existing project only if the caller can see it, so its existence isn't leaked.</summary>
+    private async Task<Result<Project>> BuildKeyAlreadyExistsError(Caller caller, string key, CancellationToken ct)
     {
         var existing = await projectRepo.GetByExpression(p => p.Key == key, ct);
+        if (existing.HasError)
+        {
+            return Result.FromError<Project>(new UnexpectedError());
+        }
 
-        return existing.HasError
-            ? Result.FromError<Project>(new UnexpectedError())
-            : Result.FromError<Project>(new ProjectKeyAlreadyExistsError(existing.Data.Id));
+        // Keys are unique across all projects, so the clash itself can't be hidden; only which project it is.
+        var role = await projectAccess.GetEffectiveRole(caller, existing.Data.Id, ct);
+        if (role.HasError)
+        {
+            return Result.FromError<Project>(role.Error);
+        }
+
+        return Result.FromError<Project>(new ProjectKeyAlreadyExistsError(role.Data is null ? null : existing.Data.Id));
     }
 }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 
 using EnsyInc.Loom.ServiceTests.Fixtures;
 using EnsyInc.Loom.ServiceTests.Models;
@@ -21,6 +22,25 @@ public sealed class ProjectsPermissionTests(ApiFixture fixture) : PermissionsApi
         await AssertError(await Send(HttpMethod.Get, $"/projects/{s.Project.Id}", null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "ProjectNotFound", ct);
         var seen = await ReadAs<GetProjectResponse>(await Send(HttpMethod.Get, $"/projects/{s.Project.Id}", null, s.Viewer.Token, ct), ct);
         Assert.Equal(s.Project.Id, seen.Id);
+    }
+
+    [Fact]
+    public async Task CreateProject_KeyOfProjectNotVisible_ConflictWithoutExistingProjectId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var s = await CreateScenario(ct);
+        var request = new CreateProjectRequest($"Test-Project-{Guid.NewGuid()}", s.Project.Key);
+
+        var outsiderResponse = await Send(HttpMethod.Post, "/projects", request, s.Outsider.Token, ct);
+        Assert.Equal(HttpStatusCode.Conflict, outsiderResponse.StatusCode);
+        var outsiderError = (await outsiderResponse.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct))!;
+        Assert.Equal("ProjectKeyAlreadyExists", outsiderError.ErrorCode);
+        Assert.DoesNotContain("ExistingProjectId", outsiderError.Parameters.Keys);
+
+        var viewerResponse = await Send(HttpMethod.Post, "/projects", request, s.Viewer.Token, ct);
+        Assert.Equal(HttpStatusCode.Conflict, viewerResponse.StatusCode);
+        var viewerError = (await viewerResponse.Content.ReadFromJsonAsync<ErrorResponse>(ApiFixture.JsonOptions, ct))!;
+        Assert.Equal(s.Project.Id.ToString(), viewerError.Parameters["ExistingProjectId"]);
     }
 
     [Fact]
