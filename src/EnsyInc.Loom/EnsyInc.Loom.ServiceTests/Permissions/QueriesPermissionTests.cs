@@ -92,6 +92,29 @@ public sealed class QueriesPermissionTests(ApiFixture fixture) : PermissionsApiT
         Assert.Equal(otherProject.Id, updated.ProjectId);
     }
 
+    [Fact]
+    public async Task SharedSavedQuery_TiedToProjectNotVisible_HiddenFromOthers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var s = await CreateScenario(ct);
+        var saved = await SaveQuery(s.Viewer.Token, new SaveQueryRequest($"Query-{Guid.NewGuid()}", s.Project.Id, IsShared: true, null), ct);
+
+        var outsiderList = await ReadAs<GetSavedQueriesResponse>(await Send(HttpMethod.Get, "/saved-queries", null, s.Outsider.Token, ct), ct);
+        Assert.DoesNotContain(saved.Id, outsiderList.SavedQueries.Select(q => q.Id));
+        await AssertError(await Send(HttpMethod.Get, $"/saved-queries/{saved.Id}", null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "SavedQueryNotFound", ct);
+        await AssertError(await Send(HttpMethod.Get, $"/saved-queries/{saved.Id}/results", null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "SavedQueryNotFound", ct);
+
+        var contributorList = await ReadAs<GetSavedQueriesResponse>(await Send(HttpMethod.Get, "/saved-queries", null, s.Contributor.Token, ct), ct);
+        Assert.Contains(saved.Id, contributorList.SavedQueries.Select(q => q.Id));
+        await AssertStatus(await Send(HttpMethod.Get, $"/saved-queries/{saved.Id}", null, s.Contributor.Token, ct), HttpStatusCode.OK, ct);
+
+        // The owner keeps seeing their own query, even after leaving the project.
+        await AssertStatus(await Send(HttpMethod.Delete, $"/projects/{s.Project.Id}/members/{s.Viewer.Id}", null, s.Viewer.Token, ct), HttpStatusCode.NoContent, ct);
+        var ownerList = await ReadAs<GetSavedQueriesResponse>(await Send(HttpMethod.Get, "/saved-queries", null, s.Viewer.Token, ct), ct);
+        Assert.Contains(saved.Id, ownerList.SavedQueries.Select(q => q.Id));
+        await AssertStatus(await Send(HttpMethod.Get, $"/saved-queries/{saved.Id}", null, s.Viewer.Token, ct), HttpStatusCode.OK, ct);
+    }
+
     private async Task<QueryWorkItemsResponse> QueryAs(string? token, WorkItemFilterRequest filter, CancellationToken ct, int? limit = null)
     {
         var url = limit is null ? "/work-items/query" : $"/work-items/query?limit={limit}";

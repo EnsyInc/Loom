@@ -42,17 +42,17 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetSavedQueries([FromQuery] Guid? projectId, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.ListSavedQueries(currentUserId.Data, projectId, ct);
+        var result = await savedQueriesService.ListSavedQueries(caller.Data, projectId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(new GetSavedQueriesResponse(result.Data.Select(q => q.ToPublicModel(currentUserId.Data)))),
+            { HasError: false } => Ok(new GetSavedQueriesResponse(result.Data.Select(q => q.ToPublicModel(caller.Data.UserId)))),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -69,17 +69,17 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetSavedQuery(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.GetSavedQuery(id, currentUserId.Data, ct);
+        var result = await savedQueriesService.GetSavedQuery(id, caller.Data, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(result.Data.ToPublicModel(currentUserId.Data)),
+            { HasError: false } => Ok(result.Data.ToPublicModel(caller.Data.UserId)),
             { HasError: true, Error: SavedQueryNotFoundError } => NotFound(ErrorResponses.SavedQueryNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -187,13 +187,13 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteSavedQuery(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.SoftDeleteSavedQuery(id, currentUserId.Data, ct);
+        var result = await savedQueriesService.SoftDeleteSavedQuery(id, caller.Data, ct);
 
         return result switch
         {

@@ -67,7 +67,7 @@ public sealed class SavedQueriesServiceTests
         _savedQueryRepoMock.Setup(r => r.SoftDelete(entity.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new DeleteOperationFailedError()));
 
-        var result = await _sut.SoftDeleteSavedQuery(entity.Id, ownerId, CancellationToken.None);
+        var result = await _sut.SoftDeleteSavedQuery(entity.Id, new Caller(ownerId, IsSiteAdmin: false), CancellationToken.None);
 
         Assert.False(result.HasError);
     }

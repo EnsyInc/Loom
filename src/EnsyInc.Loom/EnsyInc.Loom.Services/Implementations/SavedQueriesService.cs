@@ -16,8 +16,9 @@ internal sealed class SavedQueriesService(
     IWorkItemQueriesService queriesService,
     ProjectAccess projectAccess) : ISavedQueriesService
 {
-    public async Task<Result<IEnumerable<SavedQuery>>> ListSavedQueries(Guid callerId, Guid? projectId, CancellationToken ct)
+    public async Task<Result<IEnumerable<SavedQuery>>> ListSavedQueries(Caller caller, Guid? projectId, CancellationToken ct)
     {
+        var callerId = caller.UserId;
         var result = projectId is { } pid
             ? await savedQueryRepo.GetManyByExpression(q => (q.OwnerId == callerId || q.IsShared) && q.ProjectId == pid, ct)
             : await savedQueryRepo.GetManyByExpression(q => q.OwnerId == callerId || q.IsShared, ct);
@@ -27,8 +28,15 @@ internal sealed class SavedQueriesService(
             return Result.FromError<IEnumerable<SavedQuery>>(new UnexpectedError());
         }
 
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IEnumerable<SavedQuery>>(visibility.Error);
+        }
+
         var queries = result.Data
             .Select(e => e.ToCoreModel())
+            .Where(q => IsVisibleTo(q, callerId, visibility.Data))
             .OrderBy(q => q.Name, StringComparer.Ordinal)
             .ThenBy(q => q.Id)
             .ToList();
@@ -36,7 +44,7 @@ internal sealed class SavedQueriesService(
         return Result.Ok<IEnumerable<SavedQuery>>(queries);
     }
 
-    public async Task<Result<SavedQuery>> GetSavedQuery(Guid id, Guid callerId, CancellationToken ct)
+    public async Task<Result<SavedQuery>> GetSavedQuery(Guid id, Caller caller, CancellationToken ct)
     {
         var result = await savedQueryRepo.GetById(id, ct);
 
@@ -51,7 +59,21 @@ internal sealed class SavedQueriesService(
 
         var query = result.Data.ToCoreModel();
 
-        return IsVisibleTo(query, callerId)
+        // Only another user's shared query tied to a project needs the caller's visibility.
+        if (query.OwnerId == caller.UserId || !query.IsShared || query.ProjectId is null)
+        {
+            return IsVisibleTo(query, caller.UserId, ProjectVisibility.All)
+                ? Result.Ok(query)
+                : Result.FromError<SavedQuery>(new SavedQueryNotFoundError());
+        }
+
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<SavedQuery>(visibility.Error);
+        }
+
+        return IsVisibleTo(query, caller.UserId, visibility.Data)
             ? Result.Ok(query)
             : Result.FromError<SavedQuery>(new SavedQueryNotFoundError());
     }
@@ -88,7 +110,7 @@ internal sealed class SavedQueriesService(
         WorkItemSort? sort,
         CancellationToken ct)
     {
-        var existing = await GetSavedQuery(id, caller.UserId, ct);
+        var existing = await GetSavedQuery(id, caller, ct);
         if (existing.HasError)
         {
             return Result.FromError<SavedQuery>(existing.Error);
@@ -135,9 +157,9 @@ internal sealed class SavedQueriesService(
         });
     }
 
-    public async Task<Result> SoftDeleteSavedQuery(Guid id, Guid callerId, CancellationToken ct)
+    public async Task<Result> SoftDeleteSavedQuery(Guid id, Caller caller, CancellationToken ct)
     {
-        var existing = await GetSavedQuery(id, callerId, ct);
+        var existing = await GetSavedQuery(id, caller, ct);
         if (existing.HasError)
         {
             return existing.Error is SavedQueryNotFoundError
@@ -145,7 +167,7 @@ internal sealed class SavedQueriesService(
                 : Result.FromError(existing.Error);
         }
 
-        if (existing.Data.OwnerId != callerId)
+        if (existing.Data.OwnerId != caller.UserId)
         {
             return Result.FromError(new SavedQueryNotOwnerError());
         }
@@ -166,7 +188,7 @@ internal sealed class SavedQueriesService(
 
     public async Task<Result<WorkItemQueryPage>> RunSavedQuery(Guid id, Caller caller, QueryPaging paging, CancellationToken ct)
     {
-        var existing = await GetSavedQuery(id, caller.UserId, ct);
+        var existing = await GetSavedQuery(id, caller, ct);
         if (existing.HasError)
         {
             return Result.FromError<WorkItemQueryPage>(existing.Error);
@@ -184,8 +206,13 @@ internal sealed class SavedQueriesService(
             ct);
     }
 
-    private static bool IsVisibleTo(SavedQuery query, Guid callerId)
-        => query.OwnerId == callerId || query.IsShared;
+    /// <summary>
+    /// The owner always sees their query; anyone else only a shared one, and only if it isn't tied to a project they
+    /// can't see.
+    /// </summary>
+    private static bool IsVisibleTo(SavedQuery query, Guid callerId, ProjectVisibility visibility)
+        => query.OwnerId == callerId
+            || (query.IsShared && (query.ProjectId is not { } projectId || visibility.CanSee(projectId)));
 
     /// <summary>
     /// Checks the query's project, if it has one, exists and the caller can see it (else <see cref="ProjectNotFoundError"/>),
