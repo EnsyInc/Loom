@@ -73,6 +73,7 @@ public sealed class TplWorkItemStatusesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">A status with this name already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPost]
     [ProducesResponseType(typeof(GetStatusResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -112,6 +113,7 @@ public sealed class TplWorkItemStatusesController(
     /// <response code="404">No status exists with the given id.</response>
     /// <response code="409">A status with this name already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(GetStatusResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -150,6 +152,7 @@ public sealed class TplWorkItemStatusesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The status is used by at least one work item type.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]

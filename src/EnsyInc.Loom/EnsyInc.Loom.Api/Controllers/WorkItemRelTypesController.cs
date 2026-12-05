@@ -73,6 +73,7 @@ public sealed class WorkItemRelTypesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">A relationship type with this name already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPost]
     [ProducesResponseType(typeof(GetRelationshipTypeResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -111,6 +112,7 @@ public sealed class WorkItemRelTypesController(
     /// <response code="404">No relationship type exists with the given id.</response>
     /// <response code="409">A relationship type with this name already exists, or the update would switch between symmetric and directional while links use the type.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(GetRelationshipTypeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -149,6 +151,7 @@ public sealed class WorkItemRelTypesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The relationship type is used by at least one link.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]

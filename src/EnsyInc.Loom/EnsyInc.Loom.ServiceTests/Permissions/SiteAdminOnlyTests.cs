@@ -139,6 +139,37 @@ public sealed class SiteAdminOnlyTests(ApiFixture fixture) : WorkItemsApiTestBas
         Assert.Equal(relType.Name, unchanged.Name);
     }
 
+    // A non-admin is refused before the request is validated, so an invalid body (or a target that doesn't exist)
+    // gets 403 rather than a 400/404 that says what the endpoint would accept.
+
+    [Fact]
+    public async Task Statuses_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, "/statuses", new CreateStatusRequest("", StatusCategory.ToDo), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task WorkItemTypes_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, "/work-item-types", new CreateWorkItemTypeRequest("", null), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task TypeStatuses_NonAdminUnknownTarget_Returns403()
+        => await AssertForbidden(HttpMethod.Put, $"/work-item-types/{Guid.NewGuid()}/statuses/{Guid.NewGuid()}", null, CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task Transitions_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, $"/work-item-types/{Guid.NewGuid()}/transitions", new CreateStatusTransitionRequest(Guid.Empty, Guid.Empty), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task Fields_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, $"/work-item-types/{Guid.NewGuid()}/fields", new CreateWorkItemFieldRequest("", "", WorkItemFieldDataType.Text, false, null), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task FieldOptions_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, $"/fields/{Guid.NewGuid()}/options", new CreateFieldOptionRequest("", "", 1), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task RelationshipTypes_NonAdminInvalidBody_Returns403()
+        => await AssertForbidden(HttpMethod.Post, "/relationship-types", new CreateRelationshipTypeRequest("", ""), CreateNonAdminToken(), TestContext.Current.CancellationToken);
+
     /// <summary>Mints a token for a brand-new user without the site admin role; they are deleted on dispose.</summary>
     private string CreateNonAdminToken()
     {

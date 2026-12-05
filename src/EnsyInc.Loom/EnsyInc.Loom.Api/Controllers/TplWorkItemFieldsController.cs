@@ -75,6 +75,7 @@ public sealed class TplWorkItemFieldsController(
     /// <response code="404">No work item type exists with the given id.</response>
     /// <response code="409">A field with this key already exists on the type.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPost]
     [ProducesResponseType(typeof(GetWorkItemFieldResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -114,6 +115,7 @@ public sealed class TplWorkItemFieldsController(
     /// <response code="403">The signed-in user is not a site admin.</response>
     /// <response code="404">No field exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(GetWorkItemFieldResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -149,6 +151,7 @@ public sealed class TplWorkItemFieldsController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The field still has options.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]

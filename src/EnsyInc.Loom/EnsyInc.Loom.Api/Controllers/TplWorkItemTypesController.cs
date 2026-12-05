@@ -74,6 +74,7 @@ public sealed class TplWorkItemTypesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">A work item type with this name already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPost]
     [ProducesResponseType(typeof(GetWorkItemTypeResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -113,6 +114,7 @@ public sealed class TplWorkItemTypesController(
     /// <response code="404">No work item type exists with the given id.</response>
     /// <response code="409">A work item type with this name already exists.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(GetWorkItemTypeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -152,6 +154,7 @@ public sealed class TplWorkItemTypesController(
     /// <response code="403">The signed-in user is not a site admin.</response>
     /// <response code="404">No work item type exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{id:guid}/initial-status")]
     [ProducesResponseType(typeof(GetWorkItemTypeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -188,6 +191,7 @@ public sealed class TplWorkItemTypesController(
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The type is used by at least one project.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]

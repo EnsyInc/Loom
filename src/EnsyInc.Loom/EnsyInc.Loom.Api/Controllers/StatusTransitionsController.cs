@@ -52,6 +52,7 @@ public sealed class StatusTransitionsController(
     /// <response code="404">No work item type exists with the given id.</response>
     /// <response code="409">This transition already exists for the type.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPost]
     [ProducesResponseType(typeof(GetStatusTransitionResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -91,6 +92,7 @@ public sealed class StatusTransitionsController(
     /// <response code="403">The signed-in user is not a site admin.</response>
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]

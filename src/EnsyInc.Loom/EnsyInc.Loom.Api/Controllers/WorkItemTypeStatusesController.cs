@@ -44,6 +44,7 @@ public sealed class WorkItemTypeStatusesController(IWorkItemTypeStatusesService 
     /// <response code="403">The signed-in user is not a site admin.</response>
     /// <response code="404">No type or status exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpPut("{statusId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
@@ -82,6 +83,7 @@ public sealed class WorkItemTypeStatusesController(IWorkItemTypeStatusesService 
     /// <response code="404">No type exists with the given id.</response>
     /// <response code="409">The status is the type's initial status, or still has transitions referencing it.</response>
     /// <response code="500">An unexpected error occurred.</response>
+    [Authorize(Policy = LoomPolicies.SiteAdmin)]
     [HttpDelete("{statusId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
