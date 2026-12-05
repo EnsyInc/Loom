@@ -39,7 +39,15 @@ internal sealed class UsersService(IUserRepo userRepo, ISavedQueryRepo savedQuer
                 : Result.FromError<User>(existing.Error);
         }
 
-        var updateResult = await userRepo.Update(existing.Data.Id, updates =>
+        // This runs on every authenticated request, so a normal one only reads: writing the row each time would
+        // serialize a user's concurrent requests on its row lock (and bump UpdatedAt on every call).
+        var user = existing.Data;
+        if (user.FirstName == firstName && user.LastName == lastName && user.Email == email)
+        {
+            return existing;
+        }
+
+        var updateResult = await userRepo.Update(user.Id, updates =>
         {
             updates.AddUpdate(u => u.FirstName, _ => firstName);
             updates.AddUpdate(u => u.LastName, _ => lastName);
@@ -55,7 +63,7 @@ internal sealed class UsersService(IUserRepo userRepo, ISavedQueryRepo savedQuer
             };
         }
 
-        return Result.Ok(existing.Data with { FirstName = firstName, LastName = lastName, Email = email, UpdatedAt = DateTime.UtcNow });
+        return Result.Ok(user with { FirstName = firstName, LastName = lastName, Email = email, UpdatedAt = DateTime.UtcNow });
     }
 
     private async Task<Result<User>> CreateUser(string entraObjectId, string firstName, string lastName, string email, CancellationToken ct)

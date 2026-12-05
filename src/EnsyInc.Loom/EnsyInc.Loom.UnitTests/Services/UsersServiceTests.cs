@@ -16,7 +16,8 @@ namespace EnsyInc.Loom.UnitTests.Services;
 
 // Only covers scenarios ServiceTests (black-box, against a real running instance) can't reach:
 // UpsertOnLogin's insert racing with a concurrent first login for the same entraObjectId, the
-// update failing after a successful existence pre-check (the row vanishes in between), and
+// update failing after a successful existence pre-check (the row vanishes in between), it skipping the
+// update when the profile is unchanged (only visible via Verify), and
 // SoftDeleteUser racing with a concurrent delete or failing partway (so the transaction rolls back), and
 // SearchUsers' repo failure and the result cap (50) it asks the repo for.
 public sealed class UsersServiceTests
@@ -90,6 +91,20 @@ public sealed class UsersServiceTests
 
         Assert.True(result.HasError);
         Assert.IsType<UserNotFoundError>(result.Error);
+    }
+
+    [Fact]
+    public async Task UpsertOnLogin_ProfileUnchanged_ReturnsUserWithoutUpdating()
+    {
+        var entity = CreateEntity();
+        _userRepoMock.Setup(r => r.GetByExpression(It.IsAny<Expression<Func<UserEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(entity));
+
+        var result = await _sut.UpsertOnLogin(entity.EntraObjectId, entity.FirstName, entity.LastName, entity.Email, CancellationToken.None);
+
+        Assert.False(result.HasError);
+        Assert.Equal(entity.Id, result.Data.Id);
+        _userRepoMock.Verify(r => r.Update(It.IsAny<Guid>(), It.IsAny<Action<EntityUpdates<UserEntity>>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
