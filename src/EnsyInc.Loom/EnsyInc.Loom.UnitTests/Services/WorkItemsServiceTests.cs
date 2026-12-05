@@ -59,6 +59,9 @@ public sealed class WorkItemsServiceTests
             .ReturnsAsync(Result.Ok(Enumerable.Empty<UserEntity>()));
         _projectRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<ProjectEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(Enumerable.Empty<ProjectEntity>()));
+        // Every item's project is live (a site admin's reads check it).
+        _projectRepoMock.Setup(r => r.GetById(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) => Result.Ok(new ProjectEntity { Id = id, Name = "Project", Key = "PRJ", NextItemNumber = 1 }));
         _relRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<WorkItemRelEntity, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(Enumerable.Empty<WorkItemRelEntity>()));
         _sprintRepoMock.Setup(r => r.GetManyByExpression(It.IsAny<Expression<Func<SprintEntity, bool>>>(), It.IsAny<CancellationToken>()))

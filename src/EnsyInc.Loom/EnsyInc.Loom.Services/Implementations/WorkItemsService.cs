@@ -37,11 +37,22 @@ internal sealed class WorkItemsService(
             return Result.FromError<IEnumerable<WorkItem>>(visibility.Error);
         }
 
-        var unrestricted = visibility.Data.IsUnrestricted;
+        // A site admin sees every live project. Items of a deleted project are left live (deleting a project doesn't
+        // cascade to them) but count as gone; anyone else lost their membership of it with the project.
         var visibleIds = visibility.Data.ProjectIds;
+        if (visibility.Data.IsUnrestricted)
+        {
+            var liveProjects = await projectRepo.GetAll(ct);
+            if (liveProjects.HasError)
+            {
+                return Result.FromError<IEnumerable<WorkItem>>(new UnexpectedError());
+            }
+
+            visibleIds = liveProjects.Data.Select(p => p.Id).ToHashSet();
+        }
 
         var items = await workItemRepo.GetManyByExpression(w =>
-            (unrestricted || visibleIds.Contains(w.ProjectId)) &&
+            visibleIds.Contains(w.ProjectId) &&
             (projectId == null || w.ProjectId == projectId) &&
             (statusId == null || w.StatusId == statusId) &&
             (assignedToId == null || w.AssignedToId == assignedToId) &&
@@ -536,6 +547,19 @@ internal sealed class WorkItemsService(
                 EntityNotFoundError<WorkItemEntity> => Result.FromError<WorkItem>(new WorkItemNotFoundError()),
                 _ => Result.FromError<WorkItem>(new UnexpectedError()),
             };
+        }
+
+        // Items of a deleted project are left live (deleting a project doesn't cascade to them) but count as gone. Only
+        // a site admin can get this far with one: anyone else lost their membership of it with the project.
+        if (caller.IsSiteAdmin)
+        {
+            var project = await projectRepo.GetById(result.Data.ProjectId, ct);
+            if (project.HasError)
+            {
+                return project.Error is EntityNotFoundError<ProjectEntity>
+                    ? Result.FromError<WorkItem>(new WorkItemNotFoundError())
+                    : Result.FromError<WorkItem>(new UnexpectedError());
+            }
         }
 
         var access = await projectAccess.Require(caller, result.Data.ProjectId, required, ct, new WorkItemNotFoundError());

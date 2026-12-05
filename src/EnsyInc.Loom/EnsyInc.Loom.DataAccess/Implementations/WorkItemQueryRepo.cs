@@ -40,7 +40,9 @@ internal sealed class WorkItemQueryRepo(LoomDbContext dbContext, ILogger<WorkIte
 
     private IQueryable<WorkItemEntity> ApplyFilter(ResolvedWorkItemQuery query)
     {
-        var items = dbContext.WorkItems.Where(w => w.DeletedAt == null);
+        // Items of a deleted project are left live (deleting a project doesn't cascade to them) but count as gone.
+        var liveProjects = dbContext.Projects.Where(p => p.DeletedAt == null);
+        var items = dbContext.WorkItems.Where(w => w.DeletedAt == null && liveProjects.Any(p => p.Id == w.ProjectId));
 
         if (query.VisibleProjectIds is { } visibleProjectIds)
         {
