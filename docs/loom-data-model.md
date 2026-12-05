@@ -4,8 +4,8 @@ Entity-relationship diagram of the core backend model, companion to
 [high-level-design.md](high-level-design.md). Implemented so far: `Project`,
 the `Tpl*` work item type templates and their links, `User`, `WorkItem`,
 `WorkItemField`, `WorkItemRelType`, `WorkItemRel`, `WorkItemRevision`,
-`WorkItemRevisionChange`, `Sprint`, `SprintWorkItem` and `SavedQuery`
-(phases 0–7 of [work-breakdown.md](work-breakdown.md)).
+`WorkItemRevisionChange`, `Sprint`, `SprintWorkItem`, `SavedQuery` and
+`ProjectMember` (phases 0–8 of [work-breakdown.md](work-breakdown.md)).
 
 Design choices worth calling out before the diagram:
 
@@ -133,6 +133,12 @@ erDiagram
         string exitReason "Completed|CarriedOver|ReturnedToBacklog|Removed|ItemDeleted"
         uuid carriedOverFromSprintId FK
     }
+    ProjectMember {
+        uuid id PK
+        uuid projectId FK
+        uuid userId FK
+        string role "Admin|Contributor|Viewer"
+    }
     SavedQuery {
         uuid id PK
         uuid ownerId FK
@@ -178,6 +184,8 @@ erDiagram
     Sprint ||--o{ SprintWorkItem : "membership of"
     WorkItem ||--o{ SprintWorkItem : "stints of"
     User ||--o{ SavedQuery : owns
+    Project ||--o{ ProjectMember : "members of"
+    User ||--o{ ProjectMember : "member as"
     Project |o--o{ SavedQuery : "scopes"
     WorkItem |o--o{ WorkItem : "parent of"
     User |o--o{ WorkItem : "assigned to"
@@ -279,6 +287,9 @@ express them, otherwise in the service layer.
   - `(projectId, name)` is unique, and `endDate >= startDate`.
   - At most one sprint per project has state `Active`.
 - `SavedQuery`: `(ownerId, name)` is unique.
+- `ProjectMember`: `(projectId, userId)` is unique, and a project that has
+  members keeps at least one `Admin` (the last one can't be removed or
+  demoted).
 - `SprintWorkItem`: at most one open row (`leftAt` null) per work item, and
   it is for the item's current `sprintId`.
 - `WorkItemRelType`: `name` is unique. It cannot be deleted while links use
@@ -430,5 +441,27 @@ express them, otherwise in the service layer.
 9. **Permissions.** The design doc says the permission model should exist
    before more people are added, but the model has no project membership or
    role table. Not needed for single-user, but decide before auth lands.
+
+   *Decided 2026-12-05 (phase 8):*
+   - **Site admins** hold the Entra app role `Loom.Admin` (read from the
+     token; no table). They can do everything, and only they can change the
+     shared configuration (types, statuses, workflows, fields, options,
+     relationship types) or delete other users.
+   - **Project roles** live in `ProjectMember`: `Viewer` reads, `Contributor`
+     also changes work items, field values, links and sprints, `Admin` also
+     edits/deletes the project, its type opt-ins and its members.
+   - A project is **visible only to its members and site admins**. Lists and
+     queries leave out other projects' items; a shared saved query runs with
+     each caller's own visibility.
+   - Anything in a project the caller can't see returns **404**; visible but
+     not allowed returns **403**.
+   - Any signed-in user can create a project and becomes its `Admin`.
+     Projects created before phase 8 have no members.
+   - The last `Admin` of a project can't be removed or demoted. Deleting a
+     project or a user removes the matching memberships.
+   - A link across projects needs `Contributor` on the source item's project
+     and `Viewer` on the target's.
+   - Checks run in the service layer (the project an item belongs to is
+     only known there), through one access helper.
 10. **Comments.** A transition guard like "requires a comment" implies a
     `Comment` entity that does not exist yet.

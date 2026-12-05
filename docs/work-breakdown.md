@@ -275,11 +275,18 @@ indexes.
 
 ---
 
-## Phase 8 — Permissions
+## Phase 8 — Permissions (done)
 
 **Depends on:** Phase 2 (`User`). Should land before real multi-user usage,
 per the design doc ("permissions model ... should exist before more people
 are added") — **open question 9**.
+
+- **Open question 9 resolved** (2026-12-05): site admins come from the
+  Entra app role `Loom.Admin` and alone manage the shared configuration;
+  `ProjectMember` gives `Admin` / `Contributor` / `Viewer` per project;
+  projects are visible only to members and site admins (404 when not
+  visible, 403 when visible but not allowed); checks run in the services
+  through one access helper — see `loom-data-model.md`.
 
 - No project-membership or role table exists yet. Minimum viable model:
   a `ProjectMember` link (`projectId`, `userId`, `role`) with at least two
