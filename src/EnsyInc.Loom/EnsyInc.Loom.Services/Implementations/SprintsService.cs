@@ -17,11 +17,12 @@ internal sealed class SprintsService(
     ITplWorkItemStatusRepo statusRepo,
     IUnitOfWork unitOfWork,
     WorkItemHistoryWriter historyWriter,
-    SprintMembershipWriter membershipWriter) : ISprintsService
+    SprintMembershipWriter membershipWriter,
+    ProjectAccess projectAccess) : ISprintsService
 {
-    public async Task<Result<IEnumerable<Sprint>>> ListSprints(Guid projectId, CancellationToken ct)
+    public async Task<Result<IEnumerable<Sprint>>> ListSprints(Caller caller, Guid projectId, CancellationToken ct)
     {
-        var projectExists = await EnsureProjectExists(projectId, ct);
+        var projectExists = await EnsureProjectAccess(caller, projectId, ProjectRole.Viewer, ct);
         if (projectExists.HasError)
         {
             return Result.FromError<IEnumerable<Sprint>>(projectExists.Error);
@@ -42,25 +43,12 @@ internal sealed class SprintsService(
         return Result.Ok<IEnumerable<Sprint>>(sprints);
     }
 
-    public async Task<Result<Sprint>> GetSprint(Guid id, CancellationToken ct)
+    public Task<Result<Sprint>> GetSprint(Caller caller, Guid id, CancellationToken ct)
+        => GetSprintRequiring(caller, id, ProjectRole.Viewer, ct);
+
+    public async Task<Result<Sprint>> CreateSprint(Caller caller, Sprint sprint, CancellationToken ct)
     {
-        var result = await sprintRepo.GetById(id, ct);
-
-        if (result.HasError)
-        {
-            return result.Error switch
-            {
-                EntityNotFoundError<SprintEntity> => Result.FromError<Sprint>(new SprintNotFoundError()),
-                _ => Result.FromError<Sprint>(new UnexpectedError()),
-            };
-        }
-
-        return Result.Ok(result.Data.ToCoreModel());
-    }
-
-    public async Task<Result<Sprint>> CreateSprint(Sprint sprint, CancellationToken ct)
-    {
-        var projectExists = await EnsureProjectExists(sprint.ProjectId, ct);
+        var projectExists = await EnsureProjectAccess(caller, sprint.ProjectId, ProjectRole.Contributor, ct);
         if (projectExists.HasError)
         {
             return Result.FromError<Sprint>(projectExists.Error);
@@ -81,9 +69,9 @@ internal sealed class SprintsService(
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<Sprint>> UpdateSprint(Guid id, string name, DateOnly startDate, DateOnly endDate, decimal? capacity, CancellationToken ct)
+    public async Task<Result<Sprint>> UpdateSprint(Caller caller, Guid id, string name, DateOnly startDate, DateOnly endDate, decimal? capacity, CancellationToken ct)
     {
-        var existing = await GetSprint(id, ct);
+        var existing = await GetSprintRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<Sprint>(existing.Error);
@@ -122,14 +110,26 @@ internal sealed class SprintsService(
         });
     }
 
-    public async Task<Result> SoftDeleteSprint(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteSprint(Caller caller, Guid id, CancellationToken ct)
     {
-        var existing = await GetSprint(id, ct);
+        var existing = await LoadSprint(id, ct);
         if (existing.HasError)
         {
             return existing.Error is SprintNotFoundError
                 ? Result.Ok()
                 : Result.FromError(existing.Error);
+        }
+
+        // A sprint in a project the caller can't see is, to them, already gone too.
+        var access = await projectAccess.RequireForDelete(caller, existing.Data.ProjectId, ProjectRole.Contributor, ct);
+        if (access.HasError)
+        {
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
         }
 
         if (existing.Data.State == SprintState.Closed)
@@ -162,9 +162,9 @@ internal sealed class SprintsService(
         return Result.Ok();
     }
 
-    public async Task<Result<Sprint>> StartSprint(Guid id, CancellationToken ct)
+    public async Task<Result<Sprint>> StartSprint(Caller caller, Guid id, CancellationToken ct)
     {
-        var existing = await GetSprint(id, ct);
+        var existing = await GetSprintRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<Sprint>(existing.Error);
@@ -207,9 +207,9 @@ internal sealed class SprintsService(
         return Result.Ok(existing.Data with { State = SprintState.Active, StartedAt = now, UpdatedAt = now });
     }
 
-    public async Task<Result<SprintCloseResult>> CloseSprint(Guid id, Guid actorId, CancellationToken ct)
+    public async Task<Result<SprintCloseResult>> CloseSprint(Caller caller, Guid id, CancellationToken ct)
     {
-        var existing = await GetSprint(id, ct);
+        var existing = await GetSprintRequiring(caller, id, ProjectRole.Contributor, ct);
         if (existing.HasError)
         {
             return Result.FromError<SprintCloseResult>(existing.Error);
@@ -279,7 +279,7 @@ internal sealed class SprintsService(
 
             foreach (var itemId in plan.CarriedOver)
             {
-                var moveResult = await MoveUnfinishedItem(itemId, sprint.Id, next!.Id, SprintExitReason.CarriedOver, sprintChange, actorId, now, ct);
+                var moveResult = await MoveUnfinishedItem(itemId, sprint.Id, next!.Id, SprintExitReason.CarriedOver, sprintChange, caller.UserId, now, ct);
                 if (moveResult.HasError)
                 {
                     return moveResult;
@@ -288,7 +288,7 @@ internal sealed class SprintsService(
 
             foreach (var itemId in plan.ReturnedToBacklog)
             {
-                var moveResult = await MoveUnfinishedItem(itemId, sprint.Id, null, SprintExitReason.ReturnedToBacklog, sprintChange, actorId, now, ct);
+                var moveResult = await MoveUnfinishedItem(itemId, sprint.Id, null, SprintExitReason.ReturnedToBacklog, sprintChange, caller.UserId, now, ct);
                 if (moveResult.HasError)
                 {
                     return moveResult;
@@ -350,7 +350,11 @@ internal sealed class SprintsService(
         return await historyWriter.Record(itemId, actorId, WorkItemRevisionKind.Updated, [sprintChange], ct);
     }
 
-    private async Task<Result> EnsureProjectExists(Guid projectId, CancellationToken ct)
+    /// <summary>
+    /// Checks the project exists and the caller has at least <paramref name="required"/> in it. A missing project
+    /// and one the caller can't see both fail with <see cref="ProjectNotFoundError"/>.
+    /// </summary>
+    private async Task<Result> EnsureProjectAccess(Caller caller, Guid projectId, ProjectRole required, CancellationToken ct)
     {
         var project = await projectRepo.GetById(projectId, ct);
 
@@ -363,7 +367,42 @@ internal sealed class SprintsService(
             };
         }
 
-        return Result.Ok();
+        return await projectAccess.Require(caller, projectId, required, ct);
+    }
+
+    /// <summary>
+    /// Loads the sprint, then checks the caller has at least <paramref name="required"/> in its project. A missing
+    /// sprint and one in a project the caller can't see both fail with <see cref="SprintNotFoundError"/>.
+    /// </summary>
+    private async Task<Result<Sprint>> GetSprintRequiring(Caller caller, Guid id, ProjectRole required, CancellationToken ct)
+    {
+        var sprint = await LoadSprint(id, ct);
+        if (sprint.HasError)
+        {
+            return sprint;
+        }
+
+        var access = await projectAccess.Require(caller, sprint.Data.ProjectId, required, ct, new SprintNotFoundError());
+
+        return access.HasError
+            ? Result.FromError<Sprint>(access.Error)
+            : sprint;
+    }
+
+    private async Task<Result<Sprint>> LoadSprint(Guid id, CancellationToken ct)
+    {
+        var result = await sprintRepo.GetById(id, ct);
+
+        if (result.HasError)
+        {
+            return result.Error switch
+            {
+                EntityNotFoundError<SprintEntity> => Result.FromError<Sprint>(new SprintNotFoundError()),
+                _ => Result.FromError<Sprint>(new UnexpectedError()),
+            };
+        }
+
+        return Result.Ok(result.Data.ToCoreModel());
     }
 
     private async Task<Result<Guid?>> FindActiveSprint(Guid projectId, CancellationToken ct)
