@@ -239,13 +239,33 @@ internal sealed class WorkItemFieldsService(
 
     public async Task<Result> DeleteFieldValue(Caller caller, Guid workItemId, Guid fieldId, CancellationToken ct)
     {
-        var contextCheck = await ValidateFieldContext(caller, workItemId, fieldId, ct);
-        if (contextCheck.HasError)
+        // An item that doesn't exist has no value to clear (idempotent).
+        var workItemResult = await workItemRepo.GetById(workItemId, ct);
+        if (workItemResult.HasError)
         {
-            return Result.FromError(contextCheck.Error);
+            return workItemResult.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
-        if (contextCheck.Data.DataType == WorkItemFieldDataType.MultiOption)
+        // Likewise an item in a project the caller can't see, which to them doesn't exist.
+        var access = await projectAccess.RequireForDelete(caller, workItemResult.Data.ProjectId, ProjectRole.Contributor, ct);
+        if (access.HasError)
+        {
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
+        }
+
+        var fieldResult = await tplFieldRepo.GetById(fieldId, ct);
+        if (fieldResult.HasError || fieldResult.Data.TypeId != workItemResult.Data.TypeId)
+        {
+            return Result.FromError(new FieldNotInWorkItemTypeError(fieldId));
+        }
+
+        var field = fieldResult.Data;
+        if (field.DataType == WorkItemFieldDataType.MultiOption)
         {
             return Result.FromError(new FieldValueTypeMismatchError(fieldId));
         }
@@ -256,7 +276,7 @@ internal sealed class WorkItemFieldsService(
             return existing.Error is EntityNotFoundError<WorkItemFieldEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
         }
 
-        if (contextCheck.Data.Required)
+        if (field.Required)
         {
             return Result.FromError(new RequiredFieldCannotBeClearedError(fieldId));
         }

@@ -117,12 +117,17 @@ internal sealed class ProjectWorkItemTypesService(
 
     public async Task<Result> OptOut(Caller caller, Guid projectId, Guid typeId, CancellationToken ct)
     {
-        // The project isn't loaded first: for a site admin, opting a missing project out is an idempotent no-op;
-        // anyone else can't be a member of a missing project, so gets a 404 here.
-        var access = await projectAccess.RequireAdmin(caller, projectId, ct);
+        // The project isn't loaded first: a missing project has no opted-in types, so opting one out is an idempotent
+        // no-op. So is one the caller can't see (a missing project included), which to them doesn't exist.
+        var access = await projectAccess.RequireForDelete(caller, projectId, ProjectRole.Admin, ct);
         if (access.HasError)
         {
-            return access;
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
         }
 
         var existingLink = await projectTypeRepo.GetManyByExpression(l => l.ProjectId == projectId && l.TypeId == typeId, ct);

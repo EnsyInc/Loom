@@ -109,7 +109,10 @@ public sealed class ProjectsPermissionTests(ApiFixture fixture) : PermissionsApi
         await AssertStatus(await Send(HttpMethod.Put, otherUrl, null, s.Admin.Token, ct), HttpStatusCode.NoContent, ct);
         TrackCleanup(c => Fixture.Client.DeleteAsync(otherUrl, c));
 
-        await AssertError(await Send(HttpMethod.Delete, otherUrl, null, s.Outsider.Token, ct), HttpStatusCode.NotFound, "ProjectNotFound", ct);
+        // Not visible is not found, and opting a project that isn't there out succeeds without doing anything.
+        await AssertStatus(await Send(HttpMethod.Delete, otherUrl, null, s.Outsider.Token, ct), HttpStatusCode.NoContent, ct);
+        var stillOptedIn = await ReadAs<GetProjectWorkItemTypesResponse>(await Send(HttpMethod.Get, listUrl, null, s.Admin.Token, ct), ct);
+        Assert.Contains(other.Id, stillOptedIn.WorkItemTypes.Select(t => t.Id));
         await AssertForbidden(await Send(HttpMethod.Delete, otherUrl, null, s.Viewer.Token, ct), ct);
         await AssertForbidden(await Send(HttpMethod.Delete, otherUrl, null, s.Contributor.Token, ct), ct);
         await AssertStatus(await Send(HttpMethod.Delete, otherUrl, null, s.Admin.Token, ct), HttpStatusCode.NoContent, ct);

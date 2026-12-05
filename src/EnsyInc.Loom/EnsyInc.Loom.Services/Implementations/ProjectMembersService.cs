@@ -115,10 +115,12 @@ internal sealed class ProjectMembersService(
 
     public async Task<Result> RemoveMember(Caller caller, Guid projectId, Guid userId, CancellationToken ct)
     {
+        // Removing from a project that doesn't exist, or that the caller can't see (to them it doesn't exist either),
+        // has nothing to remove (deletes are idempotent).
         var project = await EnsureProjectExists(projectId, ct);
         if (project.HasError)
         {
-            return project;
+            return project.Error is ProjectNotFoundError ? Result.Ok() : project;
         }
 
         var role = await projectAccess.GetEffectiveRole(caller, projectId, ct);
@@ -129,10 +131,15 @@ internal sealed class ProjectMembersService(
 
         // Any member may leave a project; removing someone else takes the Admin role.
         var required = caller.UserId == userId ? ProjectRole.Viewer : ProjectRole.Admin;
-        var access = ProjectAccess.Check(role.Data, required);
+        var access = ProjectAccess.CheckDelete(role.Data, required);
         if (access.HasError)
         {
-            return access;
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
         }
 
         var existing = await memberRepo.GetByExpression(m => m.ProjectId == projectId && m.UserId == userId, ct);

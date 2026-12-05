@@ -63,28 +63,30 @@ public sealed class RemoveProjectMemberTests(ApiFixture fixture) : ProjectMember
     }
 
     [Fact]
-    public async Task RemoveMember_NonMember_ReturnsProjectNotFound()
+    public async Task RemoveMember_NonMember_Returns204AndLeavesMembersAsTheyAre()
     {
         var ct = TestContext.Current.CancellationToken;
         var admin = await CreateUser(ct);
         var outsider = await CreateUser(ct);
         var project = await CreateProjectAs(admin.Token, ct);
 
+        // To someone who can't see the project it doesn't exist, and removing from what doesn't exist does nothing.
         var removeAdmin = await Send(HttpMethod.Delete, $"/projects/{project.Id}/members/{admin.Id}", null, outsider.Token, ct);
         var removeSelf = await Send(HttpMethod.Delete, $"/projects/{project.Id}/members/{outsider.Id}", null, outsider.Token, ct);
 
-        await AssertError(removeAdmin, HttpStatusCode.NotFound, "ProjectNotFound", ct);
-        await AssertError(removeSelf, HttpStatusCode.NotFound, "ProjectNotFound", ct);
+        Assert.Equal(HttpStatusCode.NoContent, removeAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, removeSelf.StatusCode);
+        Assert.Contains(await GetMembers(project.Id, ct), m => m.UserId == admin.Id && m.Role == ProjectRole.Admin);
     }
 
     [Fact]
-    public async Task RemoveMember_UnknownProject_ReturnsProjectNotFound()
+    public async Task RemoveMember_UnknownProject_Returns204()
     {
         var ct = TestContext.Current.CancellationToken;
 
         var response = await Fixture.Client.DeleteAsync($"/projects/{Guid.NewGuid()}/members/{Guid.NewGuid()}", ct);
 
-        await AssertError(response, HttpStatusCode.NotFound, "ProjectNotFound", ct);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
     [Fact]

@@ -95,14 +95,17 @@ public sealed class WorkItemFieldsController(
         };
     }
 
-    /// <summary>Clears a non-MultiOption field's value. Idempotent: clearing a field that has no value still succeeds.</summary>
+    /// <summary>
+    /// Clears a non-MultiOption field's value. Idempotent: clearing a field that has no value still succeeds, and so
+    /// does clearing one on an item that doesn't exist or is in a project the signed-in user can't see, which is left as it is.
+    /// </summary>
     /// <param name="workItemId">The item's id.</param>
     /// <param name="fieldId">The field's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The value is cleared (or already was).</response>
-    /// <response code="400">The field is a MultiOption field - remove its options individually instead - or it is required, so its value can't be cleared.</response>
+    /// <response code="204">The value is cleared (or already was, or the item is gone or isn't visible to the signed-in user).</response>
+    /// <response code="400">The field doesn't belong to the item's type, is a MultiOption field - remove its options individually instead - or it is required, so its value can't be cleared.</response>
     /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
-    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{fieldId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -123,7 +126,6 @@ public sealed class WorkItemFieldsController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: FieldNotInWorkItemTypeError e } => BadRequest(ErrorResponses.FieldNotInWorkItemTypeError(e.FieldId)),
             { HasError: true, Error: FieldValueTypeMismatchError e } => BadRequest(ErrorResponses.FieldValueTypeMismatchError(e.FieldId)),

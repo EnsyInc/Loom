@@ -100,14 +100,15 @@ public sealed class ProjectMembersController(
 
     /// <summary>
     /// Removes a user from the project. Project Admins only, except that any member may remove themselves.
-    /// Idempotent: removing a user who isn't a member still succeeds.
+    /// Idempotent: removing a user who isn't a member still succeeds, and so does removing from a project that doesn't
+    /// exist or that the signed-in user can't see, which is left as it is.
     /// </summary>
     /// <param name="projectId">The project's id.</param>
     /// <param name="userId">The user's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The user is no longer a member of the project.</response>
+    /// <response code="204">The user is no longer a member of the project (or the project is gone, or isn't visible to the signed-in user).</response>
     /// <response code="403">The signed-in user is a member of the project but not an Admin, and is removing someone else.</response>
-    /// <response code="404">No project exists with the given id, or the signed-in user can't see it.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The change would remove the project's last Admin.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{userId:guid}")]
@@ -129,7 +130,6 @@ public sealed class ProjectMembersController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: LastProjectAdminError } => Conflict(ErrorResponses.LastProjectAdminError),
             _ => throw new UnhandledResultErrorException(),

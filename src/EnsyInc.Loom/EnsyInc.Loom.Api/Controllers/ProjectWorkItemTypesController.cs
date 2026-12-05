@@ -111,14 +111,15 @@ public sealed class ProjectWorkItemTypesController(
 
     /// <summary>
     /// Opts a project out of a work item type. Project Admins only. Idempotent: opting out of a type the project
-    /// doesn't use still succeeds.
+    /// doesn't use still succeeds, and so does opting out a project that doesn't exist or that the signed-in user can't
+    /// see, which is left as it is.
     /// </summary>
     /// <param name="projectId">The project's id.</param>
     /// <param name="typeId">The type's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The project no longer uses the type (or already didn't).</response>
+    /// <response code="204">The project no longer uses the type (or already didn't, or the project is gone or isn't visible to the signed-in user).</response>
     /// <response code="403">The signed-in user is a member of the project but not an Admin.</response>
-    /// <response code="404">The signed-in user can't see the project.</response>
+    /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="409">The project still has work items of this type.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{typeId:guid}")]
@@ -140,7 +141,6 @@ public sealed class ProjectWorkItemTypesController(
         return result switch
         {
             { HasError: false } => NoContent(),
-            { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: TypeInUseInProjectError } => Conflict(ErrorResponses.TypeInUseInProjectError),
             _ => throw new UnhandledResultErrorException(),
