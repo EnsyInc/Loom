@@ -40,4 +40,28 @@ internal sealed class WorkItemRepo : BaseRepository<WorkItemEntity>, IWorkItemRe
             return Result.FromError<Guid?>(new UnexpectedError());
         }
     }
+
+    public async Task<Result<IReadOnlyDictionary<Guid, Guid>>> GetProjectIdsIncludingDeleted(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return Result.Ok<IReadOnlyDictionary<Guid, Guid>>(new Dictionary<Guid, Guid>());
+        }
+
+        try
+        {
+            var projectIds = await _dbContext.WorkItems
+                .IgnoreQueryFilters()
+                .Where(w => ids.Contains(w.Id))
+                .Select(w => new { w.Id, w.ProjectId })
+                .ToDictionaryAsync(w => w.Id, w => w.ProjectId, ct);
+
+            return Result.Ok<IReadOnlyDictionary<Guid, Guid>>(projectIds);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to get the projects of {Count} work items.", ids.Count);
+            return Result.FromError<IReadOnlyDictionary<Guid, Guid>>(new UnexpectedError());
+        }
+    }
 }

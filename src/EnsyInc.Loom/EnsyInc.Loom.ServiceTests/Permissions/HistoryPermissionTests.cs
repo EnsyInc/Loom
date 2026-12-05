@@ -25,6 +25,26 @@ public sealed class HistoryPermissionTests(ApiFixture fixture) : PermissionsApiT
     }
 
     [Fact]
+    public async Task GetHistory_LinkToItemInProjectNotVisible_LinkRevisionsOmitted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var s = await CreateScenario(ct);
+        var relType = await CreateRelationshipType($"blocks-{Guid.NewGuid()}", $"is blocked by-{Guid.NewGuid()}", ct);
+        var (otherProject, otherType, _, _) = await CreateReadyProjectAndType(ct);
+        var otherItem = await CreateWorkItem(otherProject.Id, otherType.Id, $"Item-{Guid.NewGuid()}", ct: ct);
+        var link = await CreateLink(s.Item.Id, relType.Id, otherItem.Id, ct);
+        await AssertStatus(await Fixture.Client.DeleteAsync($"/work-items/{s.Item.Id}/links/{link.Id}", ct), HttpStatusCode.NoContent, ct);
+        var url = $"/work-items/{s.Item.Id}/history";
+
+        var viewerHistory = await ReadAs<GetWorkItemHistoryResponse>(await Send(HttpMethod.Get, url, null, s.Viewer.Token, ct), ct);
+        Assert.Equal([WorkItemRevisionKind.Created], viewerHistory.Revisions.Select(r => r.Kind));
+
+        await AddMember(otherProject.Id, s.Viewer.Id, ProjectRole.Viewer, ct);
+        var afterJoining = await ReadAs<GetWorkItemHistoryResponse>(await Send(HttpMethod.Get, url, null, s.Viewer.Token, ct), ct);
+        Assert.Equal(3, afterJoining.Revisions.Count());
+    }
+
+    [Fact]
     public async Task GetHistory_DeletedItem_StillVisibleToMembersOnly()
     {
         var ct = TestContext.Current.CancellationToken;

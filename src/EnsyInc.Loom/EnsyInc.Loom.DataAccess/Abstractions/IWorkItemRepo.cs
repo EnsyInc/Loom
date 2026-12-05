@@ -13,4 +13,10 @@ public interface IWorkItemRepo : IRepository<WorkItemEntity>
     /// to a deleted item's history can still be checked.
     /// </summary>
     Task<Result<Guid?>> GetProjectIdIncludingDeleted(Guid id, CancellationToken ct);
+
+    /// <summary>
+    /// Like <see cref="GetProjectIdIncludingDeleted"/> for many items at once: maps each id that was ever created
+    /// (soft-deleted ones included) to its project's id. Ids that never existed are left out.
+    /// </summary>
+    Task<Result<IReadOnlyDictionary<Guid, Guid>>> GetProjectIdsIncludingDeleted(IReadOnlyCollection<Guid> ids, CancellationToken ct);
 }

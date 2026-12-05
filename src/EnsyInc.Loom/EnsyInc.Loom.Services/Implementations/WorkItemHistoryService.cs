@@ -61,15 +61,27 @@ internal sealed class WorkItemHistoryService(
             return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(new UnexpectedError());
         }
 
+        var hidden = await GetLinkedItemsNotVisible(caller, changes.Data, ct);
+        if (hidden.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemRevisionWithChanges>>(hidden.Error);
+        }
+
         // Ids are sequential in SQL Server's uniqueidentifier ordering (not Guid.CompareTo's), so
         // SqlGuid breaks CreatedAt ties in the order the rows were inserted.
         var changesByRevision = changes.Data
+            .Where(c => !IsHiddenLink(c, hidden.Data))
             .OrderBy(c => c.CreatedAt)
             .ThenBy(c => new SqlGuid(c.Id))
             .GroupBy(c => c.RevisionId)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<WorkItemRevisionChange>)[.. g.Select(c => c.ToCoreModel())]);
 
+        // A revision whose only changes were hidden links (a link added or removed) would say nothing but
+        // that something happened, so it is left out too.
+        var revisionIdsWithChanges = changes.Data.Select(c => c.RevisionId).ToHashSet();
+
         var history = revisions.Data
+            .Where(r => changesByRevision.ContainsKey(r.Id) || !revisionIdsWithChanges.Contains(r.Id))
             .OrderBy(r => r.CreatedAt)
             .ThenBy(r => new SqlGuid(r.Id))
             .Select(r => new WorkItemRevisionWithChanges(
@@ -77,6 +89,44 @@ internal sealed class WorkItemHistoryService(
                 changesByRevision.TryGetValue(r.Id, out var revisionChanges) ? revisionChanges : []));
 
         return Result.Ok(history);
+    }
+
+    private static bool IsHiddenLink(WorkItemRevisionChangeEntity change, IReadOnlySet<Guid> hiddenItemIds)
+        => change.Property == WorkItemRevisionProperty.Link
+            && ((change.OldRefId is { } oldId && hiddenItemIds.Contains(oldId))
+                || (change.NewRefId is { } newId && hiddenItemIds.Contains(newId)));
+
+    /// <summary>
+    /// The items at the other end of the link changes that are (or, if deleted, were) in a project the caller can't
+    /// see: those changes are left out so the history doesn't reveal them. None for a site admin.
+    /// </summary>
+    private async Task<Result<IReadOnlySet<Guid>>> GetLinkedItemsNotVisible(Caller caller, IEnumerable<WorkItemRevisionChangeEntity> changes, CancellationToken ct)
+    {
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IReadOnlySet<Guid>>(visibility.Error);
+        }
+
+        var linkedIds = changes
+            .Where(c => c.Property == WorkItemRevisionProperty.Link)
+            .SelectMany(c => new[] { c.OldRefId, c.NewRefId })
+            .OfType<Guid>()
+            .ToHashSet();
+
+        if (visibility.Data.IsUnrestricted || linkedIds.Count == 0)
+        {
+            return Result.Ok<IReadOnlySet<Guid>>(new HashSet<Guid>());
+        }
+
+        var projectIds = await workItemRepo.GetProjectIdsIncludingDeleted(linkedIds, ct);
+        if (projectIds.HasError)
+        {
+            return Result.FromError<IReadOnlySet<Guid>>(projectIds.Error);
+        }
+
+        return Result.Ok<IReadOnlySet<Guid>>(
+            projectIds.Data.Where(p => !visibility.Data.CanSee(p.Value)).Select(p => p.Key).ToHashSet());
     }
 
     private async Task<Result> CheckWorkItemExists(Guid id, CancellationToken ct)
