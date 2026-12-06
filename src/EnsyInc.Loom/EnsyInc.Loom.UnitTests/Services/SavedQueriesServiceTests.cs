@@ -28,7 +28,7 @@ public sealed class SavedQueriesServiceTests
         _queriesServiceMock.Setup(s => s.ValidateQuery(It.IsAny<WorkItemFilter>(), It.IsAny<WorkItemSort?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
 
-        _sut = new SavedQueriesService(_savedQueryRepoMock.Object, _projectRepoMock.Object, _queriesServiceMock.Object);
+        _sut = new SavedQueriesService(_savedQueryRepoMock.Object, _projectRepoMock.Object, _queriesServiceMock.Object, new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     private static SavedQueryEntity CreateEntity(Guid ownerId)
@@ -51,7 +51,7 @@ public sealed class SavedQueriesServiceTests
         _savedQueryRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<SavedQueryEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateSavedQuery(entity.Id, ownerId, "Renamed", null, isShared: true, new WorkItemFilter(), null, CancellationToken.None);
+        var result = await _sut.UpdateSavedQuery(entity.Id, new Caller(ownerId, IsSiteAdmin: false), "Renamed", null, isShared: true, new WorkItemFilter(), null, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<SavedQueryNotFoundError>(result.Error);
@@ -67,7 +67,7 @@ public sealed class SavedQueriesServiceTests
         _savedQueryRepoMock.Setup(r => r.SoftDelete(entity.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new DeleteOperationFailedError()));
 
-        var result = await _sut.SoftDeleteSavedQuery(entity.Id, ownerId, CancellationToken.None);
+        var result = await _sut.SoftDeleteSavedQuery(entity.Id, new Caller(ownerId, IsSiteAdmin: false), CancellationToken.None);
 
         Assert.False(result.HasError);
     }

@@ -5,6 +5,8 @@ public static class ErrorCodes
     #region Generic Errors
 
     public const string UnexpectedError = "[UnexpectedError]";
+    public const string ForbiddenError = "[ForbiddenError]";
+    public const string ConcurrencyConflictError = "[ConcurrencyConflictError]";
 
     #endregion
 
@@ -12,6 +14,12 @@ public static class ErrorCodes
 
     public const string ProjectNotFoundError = "[ProjectNotFoundError]";
     public const string ProjectKeyAlreadyExistsError = "[ProjectKeyAlreadyExistsError]";
+
+    #endregion
+
+    #region ProjectMembers
+
+    public const string LastProjectAdminError = "[LastProjectAdminError]";
 
     #endregion
 

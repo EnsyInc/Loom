@@ -20,11 +20,12 @@ internal sealed class SprintMembershipService(
     IProjectRepo projectRepo,
     IWorkItemRevisionRepo revisionRepo,
     IWorkItemRevisionChangeRepo changeRepo,
-    ITplWorkItemStatusRepo statusRepo) : ISprintMembershipService
+    ITplWorkItemStatusRepo statusRepo,
+    ProjectAccess projectAccess) : ISprintMembershipService
 {
-    public async Task<Result<IEnumerable<SprintItem>>> ListSprintItems(Guid sprintId, CancellationToken ct)
+    public async Task<Result<IEnumerable<SprintItem>>> ListSprintItems(Caller caller, Guid sprintId, CancellationToken ct)
     {
-        var sprint = await GetSprint(sprintId, ct);
+        var sprint = await GetSprint(caller, sprintId, ct);
         if (sprint.HasError)
         {
             return Result.FromError<IEnumerable<SprintItem>>(sprint.Error);
@@ -59,7 +60,7 @@ internal sealed class SprintMembershipService(
         return Result.Ok<IEnumerable<SprintItem>>(sprintItems);
     }
 
-    public async Task<Result<IEnumerable<WorkItemSprintStint>>> ListWorkItemSprints(Guid workItemId, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItemSprintStint>>> ListWorkItemSprints(Caller caller, Guid workItemId, CancellationToken ct)
     {
         var item = await workItemRepo.GetById(workItemId, ct);
         if (item.HasError)
@@ -69,6 +70,14 @@ internal sealed class SprintMembershipService(
                 EntityNotFoundError<WorkItemEntity> => Result.FromError<IEnumerable<WorkItemSprintStint>>(new WorkItemNotFoundError()),
                 _ => Result.FromError<IEnumerable<WorkItemSprintStint>>(new UnexpectedError()),
             };
+        }
+
+        // An item can only be moved into a sprint of its own project, so seeing the item's project means seeing
+        // every sprint it has been in.
+        var access = await projectAccess.RequireView(caller, item.Data.ProjectId, ct, new WorkItemNotFoundError());
+        if (access.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemSprintStint>>(access.Error);
         }
 
         var stints = await sprintWorkItemRepo.GetManyByExpression(m => m.WorkItemId == workItemId, ct);
@@ -98,9 +107,9 @@ internal sealed class SprintMembershipService(
         return Result.Ok<IEnumerable<WorkItemSprintStint>>(result);
     }
 
-    public async Task<Result<SprintBurndown>> GetBurndown(Guid sprintId, CancellationToken ct)
+    public async Task<Result<SprintBurndown>> GetBurndown(Caller caller, Guid sprintId, CancellationToken ct)
     {
-        var sprintResult = await GetSprint(sprintId, ct);
+        var sprintResult = await GetSprint(caller, sprintId, ct);
         if (sprintResult.HasError)
         {
             return Result.FromError<SprintBurndown>(sprintResult.Error);
@@ -172,7 +181,11 @@ internal sealed class SprintMembershipService(
         return Result.Ok(new SprintBurndown(sprint.Id, sprint.Capacity, days));
     }
 
-    private async Task<Result<Sprint>> GetSprint(Guid id, CancellationToken ct)
+    /// <summary>
+    /// Loads the sprint, if the caller can see its project. A missing sprint and one in a project the caller can't
+    /// see both fail with <see cref="SprintNotFoundError"/>.
+    /// </summary>
+    private async Task<Result<Sprint>> GetSprint(Caller caller, Guid id, CancellationToken ct)
     {
         var result = await sprintRepo.GetById(id, ct);
         if (result.HasError)
@@ -184,7 +197,11 @@ internal sealed class SprintMembershipService(
             };
         }
 
-        return Result.Ok(result.Data.ToCoreModel());
+        var access = await projectAccess.RequireView(caller, result.Data.ProjectId, ct, new SprintNotFoundError());
+
+        return access.HasError
+            ? Result.FromError<Sprint>(access.Error)
+            : Result.Ok(result.Data.ToCoreModel());
     }
 
     /// <summary>

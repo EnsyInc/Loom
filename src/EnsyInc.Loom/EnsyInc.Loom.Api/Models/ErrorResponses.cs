@@ -2,7 +2,13 @@ namespace EnsyInc.Loom.Api.Models;
 
 internal static class ErrorResponses
 {
+    public static readonly ErrorResponse ForbiddenError = new("Forbidden", "You are not allowed to perform this action.", []);
+
+    public static readonly ErrorResponse ConcurrencyConflictError = new("ConcurrencyConflict", "The change conflicted with a concurrent change. Try again.", []);
+
     public static readonly ErrorResponse ProjectNotFoundError = new("ProjectNotFound", "The requested project was not found.", []);
+
+    public static readonly ErrorResponse LastProjectAdminError = new("LastProjectAdmin", "The project's last Admin cannot be removed or demoted.", []);
 
     public static readonly ErrorResponse TplWorkItemStatusNotFoundError = new("TplWorkItemStatusNotFound", "The requested status was not found.", []);
 
@@ -94,8 +100,9 @@ internal static class ErrorResponses
     public static ErrorResponse TplWorkItemFieldOptionValueAlreadyExistsError(Guid existingOptionId)
         => new("TplWorkItemFieldOptionValueAlreadyExists", "An option with this value already exists on the field.", new Dictionary<string, string> { ["ExistingOptionId"] = existingOptionId.ToString() });
 
-    public static ErrorResponse ProjectKeyAlreadyExistsError(Guid existingProjectId)
-        => new("ProjectKeyAlreadyExists", "A project with this key already exists.", new Dictionary<string, string> { ["ExistingProjectId"] = existingProjectId.ToString() });
+    /// <summary>Names the existing project only when <paramref name="existingProjectId"/> is given (the caller can see it).</summary>
+    public static ErrorResponse ProjectKeyAlreadyExistsError(Guid? existingProjectId)
+        => new("ProjectKeyAlreadyExists", "A project with this key already exists.", existingProjectId is { } id ? new Dictionary<string, string> { ["ExistingProjectId"] = id.ToString() } : []);
 
     public static ErrorResponse FieldNotInWorkItemTypeError(Guid fieldId)
         => new("FieldNotInWorkItemType", "The field does not belong to the work item's type.", new Dictionary<string, string> { ["FieldId"] = fieldId.ToString() });

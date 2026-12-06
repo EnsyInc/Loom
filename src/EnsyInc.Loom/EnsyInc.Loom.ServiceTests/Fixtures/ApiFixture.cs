@@ -45,7 +45,10 @@ public sealed class ApiFixture : IAsyncLifetime, IAsyncDisposable
             entraObjectId: $"servicetests-{Guid.NewGuid()}",
             firstName: "ServiceTests",
             lastName: "User",
-            email: "servicetests@example.com");
+            email: "servicetests@example.com",
+            // The default test user is a site admin, so it can set up the shared configuration (types,
+            // statuses, fields, relationship types...) every test builds on. Non-admin users are minted per test.
+            isSiteAdmin: true);
 
         // The local dev HTTPS cert is self-signed; this is test-only and must never run against production.
         Client = new HttpClient(new AuthTokenHandler(token) { InnerHandler = NewCertBypassHandler() }) { BaseAddress = new Uri(apiBaseUrl) };

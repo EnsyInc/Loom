@@ -36,8 +36,13 @@ internal sealed class WorkItemRelTypesService(IWorkItemRelTypeRepo relTypeRepo, 
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<WorkItemRelType>> CreateRelType(WorkItemRelType relType, CancellationToken ct)
+    public async Task<Result<WorkItemRelType>> CreateRelType(Caller caller, WorkItemRelType relType, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<WorkItemRelType>(new ForbiddenError());
+        }
+
         var result = await relTypeRepo.Insert(relType.ToEntityModel(), ct);
 
         if (result.HasError)
@@ -52,8 +57,13 @@ internal sealed class WorkItemRelTypesService(IWorkItemRelTypeRepo relTypeRepo, 
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<WorkItemRelType>> UpdateRelType(WorkItemRelType relType, CancellationToken ct)
+    public async Task<Result<WorkItemRelType>> UpdateRelType(Caller caller, WorkItemRelType relType, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<WorkItemRelType>(new ForbiddenError());
+        }
+
         var existing = await GetRelType(relType.Id, ct);
         if (existing.HasError)
         {
@@ -95,8 +105,13 @@ internal sealed class WorkItemRelTypesService(IWorkItemRelTypeRepo relTypeRepo, 
         return Result.Ok(existing.Data with { Name = relType.Name, InverseName = relType.InverseName, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result> SoftDeleteRelType(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteRelType(Caller caller, Guid id, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var inUse = await IsInUse(id, ct);
         if (inUse.HasError)
         {

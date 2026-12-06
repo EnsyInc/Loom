@@ -29,7 +29,8 @@ public sealed class WorkItemQueriesController(
     /// <summary>
     /// Runs a structured work item query and returns one page of the results. <c>me</c> (in
     /// <c>assignee.me</c> and User-field conditions) stands for the signed-in caller; <c>sprint.active</c>
-    /// matches items in the active sprint of their own project.
+    /// matches items in the active sprint of their own project. Only items of projects the signed-in user
+    /// can see match (every project for a site admin), and the total counts only those.
     /// </summary>
     /// <param name="request">The filter and sort.</param>
     /// <param name="offset">How many matching items to skip. 0 or greater; defaults to 0.</param>
@@ -58,8 +59,8 @@ public sealed class WorkItemQueriesController(
             return BadRequest(ErrorResponses.ValidationError(pagingErrors));
         }
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
@@ -68,7 +69,7 @@ public sealed class WorkItemQueriesController(
             request.Filter.ToCoreModel(),
             request.Sort?.ToCoreModel(),
             scopeProjectId: null,
-            currentUserId.Data,
+            caller.Data,
             new QueryPaging(offset, limit),
             InvalidConditionHandling.Reject,
             ct);
@@ -83,13 +84,13 @@ public sealed class WorkItemQueriesController(
 
     private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(ct);
-        if (projectsResult.HasError)
+        var itemList = items.ToList();
+        var keysResult = await projectsService.GetProjectKeys(itemList.Select(i => i.ProjectId), ct);
+        if (keysResult.HasError)
         {
             throw new UnhandledResultErrorException();
         }
 
-        var projectsById = projectsResult.Data.ToDictionary(p => p.Id);
-        return items.Select(i => i.ToPublicModel(projectsById[i.ProjectId].Key)).ToList();
+        return itemList.Select(i => i.ToPublicModel(keysResult.Data[i.ProjectId])).ToList();
     }
 }

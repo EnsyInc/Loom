@@ -42,17 +42,17 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetSavedQueries([FromQuery] Guid? projectId, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.ListSavedQueries(currentUserId.Data, projectId, ct);
+        var result = await savedQueriesService.ListSavedQueries(caller.Data, projectId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(new GetSavedQueriesResponse(result.Data.Select(q => q.ToPublicModel(currentUserId.Data)))),
+            { HasError: false } => Ok(new GetSavedQueriesResponse(result.Data.Select(q => q.ToPublicModel(caller.Data.UserId)))),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -69,17 +69,17 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetSavedQuery(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.GetSavedQuery(id, currentUserId.Data, ct);
+        var result = await savedQueriesService.GetSavedQuery(id, caller.Data, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(result.Data.ToPublicModel(currentUserId.Data)),
+            { HasError: false } => Ok(result.Data.ToPublicModel(caller.Data.UserId)),
             { HasError: true, Error: SavedQueryNotFoundError } => NotFound(ErrorResponses.SavedQueryNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -90,7 +90,7 @@ public sealed class SavedQueriesController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="201">The query was saved. The response body and <c>Location</c> header describe it.</response>
     /// <response code="400">The request failed validation: a missing or too long name, or a filter or sort that doesn't validate.</response>
-    /// <response code="404">No project exists with the given project id, or the signed-in user has no matching profile.</response>
+    /// <response code="404">No project exists with the given project id, the signed-in user can't see it, or the signed-in user has no matching profile.</response>
     /// <response code="409">The signed-in user already has a saved query with this name.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPost]
@@ -103,17 +103,17 @@ public sealed class SavedQueriesController(
     {
         await saveQueryValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.CreateSavedQuery(request.ToCoreModel(currentUserId.Data), ct);
+        var result = await savedQueriesService.CreateSavedQuery(caller.Data, request.ToCoreModel(caller.Data.UserId), ct);
 
         return result switch
         {
-            { HasError: false } => CreatedAtAction(nameof(GetSavedQuery), new { id = result.Data.Id }, result.Data.ToPublicModel(currentUserId.Data)),
+            { HasError: false } => CreatedAtAction(nameof(GetSavedQuery), new { id = result.Data.Id }, result.Data.ToPublicModel(caller.Data.UserId)),
             { HasError: true, Error: WorkItemQueryInvalidError e } => BadRequest(ErrorResponses.ValidationError(new Dictionary<string, string>(e.Errors))),
             { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
             { HasError: true, Error: SavedQueryNameAlreadyExistsError e } => Conflict(ErrorResponses.SavedQueryNameAlreadyExistsError(e.ExistingSavedQueryId)),
@@ -128,7 +128,7 @@ public sealed class SavedQueriesController(
     /// <response code="200">The updated saved query.</response>
     /// <response code="400">The request failed validation: a missing or too long name, or a filter or sort that doesn't validate.</response>
     /// <response code="403">The saved query is shared but owned by someone else.</response>
-    /// <response code="404">No saved query with the given id is visible to the signed-in user, no project exists with the given project id, or the signed-in user has no matching profile.</response>
+    /// <response code="404">No saved query with the given id is visible to the signed-in user, no project exists with the given project id or the signed-in user can't see it, or the signed-in user has no matching profile.</response>
     /// <response code="409">The signed-in user already has another saved query with this name.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{id:guid}")]
@@ -142,15 +142,15 @@ public sealed class SavedQueriesController(
     {
         await saveQueryValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
         var result = await savedQueriesService.UpdateSavedQuery(
             id,
-            currentUserId.Data,
+            caller.Data,
             request.Name,
             request.ProjectId,
             request.IsShared,
@@ -160,7 +160,7 @@ public sealed class SavedQueriesController(
 
         return result switch
         {
-            { HasError: false } => Ok(result.Data.ToPublicModel(currentUserId.Data)),
+            { HasError: false } => Ok(result.Data.ToPublicModel(caller.Data.UserId)),
             { HasError: true, Error: SavedQueryNotFoundError } => NotFound(ErrorResponses.SavedQueryNotFoundError),
             { HasError: true, Error: SavedQueryNotOwnerError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.SavedQueryNotOwnerError),
             { HasError: true, Error: WorkItemQueryInvalidError e } => BadRequest(ErrorResponses.ValidationError(new Dictionary<string, string>(e.Errors))),
@@ -187,13 +187,13 @@ public sealed class SavedQueriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteSavedQuery(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.SoftDeleteSavedQuery(id, currentUserId.Data, ct);
+        var result = await savedQueriesService.SoftDeleteSavedQuery(id, caller.Data, ct);
 
         return result switch
         {
@@ -205,7 +205,8 @@ public sealed class SavedQueriesController(
 
     /// <summary>
     /// Runs a saved query as the signed-in user (so <c>me</c> stands for them, not the owner) and returns one
-    /// page of the results. A query tied to a project only matches that project's items. A condition that no
+    /// page of the results. Only items of projects the signed-in user can see match, so a shared query can give
+    /// different users different results. A query tied to a project only matches that project's items. A condition that no
     /// longer validates (e.g. its field or an option it names was deleted since) matches nothing, and a sort
     /// that no longer validates falls back to the default order; each adds a warning.
     /// </summary>
@@ -234,13 +235,13 @@ public sealed class SavedQueriesController(
             return BadRequest(ErrorResponses.ValidationError(pagingErrors));
         }
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await savedQueriesService.RunSavedQuery(id, currentUserId.Data, new QueryPaging(offset, limit), ct);
+        var result = await savedQueriesService.RunSavedQuery(id, caller.Data, new QueryPaging(offset, limit), ct);
 
         return result switch
         {
@@ -252,13 +253,13 @@ public sealed class SavedQueriesController(
 
     private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(ct);
-        if (projectsResult.HasError)
+        var itemList = items.ToList();
+        var keysResult = await projectsService.GetProjectKeys(itemList.Select(i => i.ProjectId), ct);
+        if (keysResult.HasError)
         {
             throw new UnhandledResultErrorException();
         }
 
-        var projectsById = projectsResult.Data.ToDictionary(p => p.Id);
-        return items.Select(i => i.ToPublicModel(projectsById[i.ProjectId].Key)).ToList();
+        return itemList.Select(i => i.ToPublicModel(keysResult.Data[i.ProjectId])).ToList();
     }
 }

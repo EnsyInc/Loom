@@ -91,3 +91,10 @@ public enum SprintExitReason
     Removed = 3,
     ItemDeleted = 4,
 }
+
+public enum ProjectRole
+{
+    Viewer = 0,
+    Contributor = 1,
+    Admin = 2,
+}

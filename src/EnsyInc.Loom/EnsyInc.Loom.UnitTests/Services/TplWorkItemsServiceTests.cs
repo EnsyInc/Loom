@@ -56,7 +56,7 @@ public sealed class TplWorkItemsServiceTests
         _typeRepoMock.Setup(r => r.Update(type.Id, It.IsAny<Action<EntityUpdates<TplWorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateType(type, CancellationToken.None);
+        var result = await _sut.UpdateType(TestCallers.SiteAdmin, type, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<TplWorkItemNotFoundError>(result.Error);
@@ -74,7 +74,7 @@ public sealed class TplWorkItemsServiceTests
         _typeRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<TplWorkItemEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.SetInitialStatus(entity.Id, statusId, CancellationToken.None);
+        var result = await _sut.SetInitialStatus(TestCallers.SiteAdmin, entity.Id, statusId, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<TplWorkItemNotFoundError>(result.Error);

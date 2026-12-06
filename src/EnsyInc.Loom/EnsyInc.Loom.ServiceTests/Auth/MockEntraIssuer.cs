@@ -101,19 +101,33 @@ public sealed class MockEntraIssuer : IDisposable
                 .WithBodyAsJson(new { keys = new[] { jwk } }));
     }
 
-    public string MintToken(string entraObjectId, string firstName, string lastName, string email)
+    /// <summary>The Entra app role that makes a user a site admin in Loom.</summary>
+    public const string SiteAdminRole = "Loom.Admin";
+
+    /// <summary>
+    /// Mints a signed token for the given identity. With <paramref name="isSiteAdmin"/>, the token carries the
+    /// <see cref="SiteAdminRole"/> app role in its <c>roles</c> claim, as Entra would emit it.
+    /// </summary>
+    public string MintToken(string entraObjectId, string firstName, string lastName, string email, bool isSiteAdmin = false)
     {
+        List<Claim> claims =
+        [
+            new Claim("oid", entraObjectId),
+            new Claim("given_name", firstName),
+            new Claim("family_name", lastName),
+            new Claim("preferred_username", email),
+        ];
+
+        if (isSiteAdmin)
+        {
+            claims.Add(new Claim("roles", SiteAdminRole));
+        }
+
         var handler = new JwtSecurityTokenHandler();
         var token = new JwtSecurityToken(
             issuer: Authority,
             audience: Audience,
-            claims:
-            [
-                new Claim("oid", entraObjectId),
-                new Claim("given_name", firstName),
-                new Claim("family_name", lastName),
-                new Claim("preferred_username", email),
-            ],
+            claims: claims,
             notBefore: DateTime.UtcNow,
             expires: DateTime.UtcNow.AddHours(1),
             signingCredentials: new SigningCredentials(_signingKey, SecurityAlgorithms.RsaSha256));

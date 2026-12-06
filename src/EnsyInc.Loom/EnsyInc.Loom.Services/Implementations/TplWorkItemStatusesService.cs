@@ -36,8 +36,13 @@ internal sealed class TplWorkItemStatusesService(ITplWorkItemStatusRepo statusRe
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItemStatus>> CreateStatus(TplWorkItemStatus status, CancellationToken ct)
+    public async Task<Result<TplWorkItemStatus>> CreateStatus(Caller caller, TplWorkItemStatus status, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemStatus>(new ForbiddenError());
+        }
+
         var result = await statusRepo.Insert(status.ToEntityModel(), ct);
 
         if (result.HasError)
@@ -52,8 +57,13 @@ internal sealed class TplWorkItemStatusesService(ITplWorkItemStatusRepo statusRe
         return Result.Ok(result.Data.ToCoreModel());
     }
 
-    public async Task<Result<TplWorkItemStatus>> UpdateStatus(TplWorkItemStatus status, CancellationToken ct)
+    public async Task<Result<TplWorkItemStatus>> UpdateStatus(Caller caller, TplWorkItemStatus status, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError<TplWorkItemStatus>(new ForbiddenError());
+        }
+
         var existing = await GetStatus(status.Id, ct);
         if (existing.HasError)
         {
@@ -79,8 +89,13 @@ internal sealed class TplWorkItemStatusesService(ITplWorkItemStatusRepo statusRe
         return Result.Ok(existing.Data with { Name = status.Name, Category = status.Category, UpdatedAt = DateTime.UtcNow });
     }
 
-    public async Task<Result> SoftDeleteStatus(Guid id, CancellationToken ct)
+    public async Task<Result> SoftDeleteStatus(Caller caller, Guid id, CancellationToken ct)
     {
+        if (!caller.IsSiteAdmin)
+        {
+            return Result.FromError(new ForbiddenError());
+        }
+
         var usages = await typeStatusRepo.GetManyByExpression(l => l.StatusId == id, ct);
         if (usages.HasError)
         {

@@ -16,9 +16,10 @@ internal sealed class WorkItemLinksService(
     IWorkItemRepo workItemRepo,
     IProjectRepo projectRepo,
     IUnitOfWork unitOfWork,
-    WorkItemHistoryWriter historyWriter) : IWorkItemLinksService
+    WorkItemHistoryWriter historyWriter,
+    ProjectAccess projectAccess) : IWorkItemLinksService
 {
-    public async Task<Result<IEnumerable<WorkItemLink>>> ListLinks(Guid workItemId, CancellationToken ct)
+    public async Task<Result<IEnumerable<WorkItemLink>>> ListLinks(Caller caller, Guid workItemId, CancellationToken ct)
     {
         var itemCheck = await GetWorkItem(workItemId, new WorkItemNotFoundError(), ct);
         if (itemCheck.HasError)
@@ -26,10 +27,22 @@ internal sealed class WorkItemLinksService(
             return Result.FromError<IEnumerable<WorkItemLink>>(itemCheck.Error);
         }
 
-        var rels = await relRepo.GetManyByExpression(r => r.SourceId == workItemId || r.TargetId == workItemId, ct);
-        if (rels.HasError)
+        var access = await projectAccess.RequireView(caller, itemCheck.Data.ProjectId, ct, new WorkItemNotFoundError());
+        if (access.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemLink>>(access.Error);
+        }
+
+        var allRels = await relRepo.GetManyByExpression(r => r.SourceId == workItemId || r.TargetId == workItemId, ct);
+        if (allRels.HasError)
         {
             return Result.FromError<IEnumerable<WorkItemLink>>(new UnexpectedError());
+        }
+
+        var rels = await OmitLinksToInvisibleItems(caller, workItemId, allRels.Data.ToList(), ct);
+        if (rels.HasError)
+        {
+            return Result.FromError<IEnumerable<WorkItemLink>>(rels.Error);
         }
 
         var typeIds = rels.Data.Select(r => r.TypeId).ToHashSet();
@@ -49,7 +62,7 @@ internal sealed class WorkItemLinksService(
         return Result.Ok(links);
     }
 
-    public async Task<Result<WorkItemLink>> CreateLink(Guid sourceId, Guid typeId, Guid targetId, Guid actorId, CancellationToken ct)
+    public async Task<Result<WorkItemLink>> CreateLink(Caller caller, Guid sourceId, Guid typeId, Guid targetId, CancellationToken ct)
     {
         if (sourceId == targetId)
         {
@@ -62,10 +75,23 @@ internal sealed class WorkItemLinksService(
             return Result.FromError<WorkItemLink>(source.Error);
         }
 
+        var sourceAccess = await projectAccess.RequireContribute(caller, source.Data.ProjectId, ct, new WorkItemNotFoundError());
+        if (sourceAccess.HasError)
+        {
+            return Result.FromError<WorkItemLink>(sourceAccess.Error);
+        }
+
         var target = await GetWorkItem(targetId, new LinkTargetNotFoundError(), ct);
         if (target.HasError)
         {
             return Result.FromError<WorkItemLink>(target.Error);
+        }
+
+        // Linking only needs to see the target; it is changed (its history records the link) all the same.
+        var targetAccess = await projectAccess.RequireView(caller, target.Data.ProjectId, ct, new LinkTargetNotFoundError());
+        if (targetAccess.HasError)
+        {
+            return Result.FromError<WorkItemLink>(targetAccess.Error);
         }
 
         var typeResult = await relTypeRepo.GetById(typeId, ct);
@@ -103,7 +129,7 @@ internal sealed class WorkItemLinksService(
 
             inserted = insertResult.Data;
 
-            return await RecordOnBothItems(changes.Data, actorId, ct);
+            return await RecordOnBothItems(changes.Data, caller.UserId, ct);
         }, ct);
 
         return transactionResult.HasError
@@ -111,8 +137,27 @@ internal sealed class WorkItemLinksService(
             : Result.Ok(new WorkItemLink(inserted!.ToCoreModel(), type, sourceId));
     }
 
-    public async Task<Result> SoftDeleteLink(Guid workItemId, Guid linkId, Guid actorId, CancellationToken ct)
+    public async Task<Result> SoftDeleteLink(Caller caller, Guid workItemId, Guid linkId, CancellationToken ct)
     {
+        // An item that doesn't exist has no links (deleting an item removes them), so there's nothing to remove.
+        var item = await workItemRepo.GetById(workItemId, ct);
+        if (item.HasError)
+        {
+            return item.Error is EntityNotFoundError<WorkItemEntity> ? Result.Ok() : Result.FromError(new UnexpectedError());
+        }
+
+        // Likewise an item in a project the caller can't see, which to them doesn't exist.
+        var access = await projectAccess.RequireForDelete(caller, item.Data.ProjectId, ProjectRole.Contributor, ct);
+        if (access.HasError)
+        {
+            return Result.FromError(access.Error);
+        }
+
+        if (!access.Data)
+        {
+            return Result.Ok();
+        }
+
         var existing = await relRepo.GetById(linkId, ct);
         if (existing.HasError)
         {
@@ -123,6 +168,22 @@ internal sealed class WorkItemLinksService(
         if (existing.Data.SourceId != workItemId && existing.Data.TargetId != workItemId)
         {
             return Result.Ok();
+        }
+
+        // A link to an item the caller can't see is left out of their list, so to them it isn't there either.
+        // (A site admin sees everything.)
+        if (!caller.IsSiteAdmin)
+        {
+            var otherVisible = await IsOtherEndVisible(caller, workItemId, existing.Data, ct);
+            if (otherVisible.HasError)
+            {
+                return Result.FromError(otherVisible.Error);
+            }
+
+            if (!otherVisible.Data)
+            {
+                return Result.Ok();
+            }
         }
 
         var rel = existing.Data.ToCoreModel();
@@ -166,7 +227,7 @@ internal sealed class WorkItemLinksService(
                 };
             }
 
-            return await RecordOnBothItems(changes.Data, actorId, ct);
+            return await RecordOnBothItems(changes.Data, caller.UserId, ct);
         }, ct);
     }
 
@@ -213,6 +274,59 @@ internal sealed class WorkItemLinksService(
         }
 
         return Result.Ok<IReadOnlyList<(Guid, RevisionChange)>>([ChangeOn(rel.SourceId), ChangeOn(rel.TargetId)]);
+    }
+
+    /// <summary>
+    /// Leaves out the links of <paramref name="workItemId"/> whose item at the other end is in a project the caller
+    /// can't see, so a link doesn't reveal that item.
+    /// </summary>
+    private async Task<Result<IReadOnlyList<WorkItemRelEntity>>> OmitLinksToInvisibleItems(Caller caller, Guid workItemId, IReadOnlyList<WorkItemRelEntity> rels, CancellationToken ct)
+    {
+        var visibility = await projectAccess.GetVisibleProjects(caller, ct);
+        if (visibility.HasError)
+        {
+            return Result.FromError<IReadOnlyList<WorkItemRelEntity>>(visibility.Error);
+        }
+
+        if (visibility.Data.IsUnrestricted || rels.Count == 0)
+        {
+            return Result.Ok(rels);
+        }
+
+        var otherIds = rels.Select(r => r.SourceId == workItemId ? r.TargetId : r.SourceId).ToHashSet();
+        var others = await workItemRepo.GetManyByExpression(w => otherIds.Contains(w.Id), ct);
+        if (others.HasError)
+        {
+            return Result.FromError<IReadOnlyList<WorkItemRelEntity>>(new UnexpectedError());
+        }
+
+        var visibleIds = others.Data.Where(w => visibility.Data.CanSee(w.ProjectId)).Select(w => w.Id).ToHashSet();
+
+        return Result.Ok<IReadOnlyList<WorkItemRelEntity>>(
+            [.. rels.Where(r => visibleIds.Contains(r.SourceId == workItemId ? r.TargetId : r.SourceId))]);
+    }
+
+    /// <summary>Whether the caller can see the project of the item at the other end of <paramref name="rel"/> from <paramref name="workItemId"/>.</summary>
+    private async Task<Result<bool>> IsOtherEndVisible(Caller caller, Guid workItemId, WorkItemRelEntity rel, CancellationToken ct)
+    {
+        var otherId = rel.SourceId == workItemId ? rel.TargetId : rel.SourceId;
+        var otherProjectId = await workItemRepo.GetProjectIdIncludingDeleted(otherId, ct);
+        if (otherProjectId.HasError)
+        {
+            return Result.FromError<bool>(otherProjectId.Error);
+        }
+
+        if (otherProjectId.Data is not { } projectId)
+        {
+            // Can't happen (links only join items that existed); nothing to hide then.
+            return Result.Ok(true);
+        }
+
+        var role = await projectAccess.GetEffectiveRole(caller, projectId, ct);
+
+        return role.HasError
+            ? Result.FromError<bool>(role.Error)
+            : Result.Ok(role.Data is not null);
     }
 
     private async Task<Result> RecordOnBothItems(IReadOnlyList<(Guid WorkItemId, RevisionChange Change)> changes, Guid actorId, CancellationToken ct)

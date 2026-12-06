@@ -14,9 +14,10 @@ public interface IWorkItemQueriesService
     public Task<Result> ValidateQuery(WorkItemFilter filter, WorkItemSort? sort, CancellationToken ct);
 
     /// <summary>
-    /// Runs the query as <paramref name="callerId"/> (whom <c>me</c> stands for), returning one page of
-    /// matching live work items and the total count. <paramref name="scopeProjectId"/>, when set, is
-    /// ANDed in as a further project restriction. A field condition or sort that doesn't validate either
+    /// Runs the query as <paramref name="caller"/> (whom <c>me</c> stands for), returning one page of
+    /// matching live work items and the total count. Only items of projects the caller can see match (every
+    /// project for a site admin); the count and paging only take those into account. <paramref name="scopeProjectId"/>,
+    /// when set, is ANDed in as a further project restriction. A field condition or sort that doesn't validate either
     /// fails the call with <see cref="Core.Errors.WorkItemQueryInvalidError"/>
     /// (<see cref="InvalidConditionHandling.Reject"/>) or matches nothing / falls back to the default order
     /// and adds a warning (<see cref="InvalidConditionHandling.MatchNothing"/>).
@@ -25,7 +26,7 @@ public interface IWorkItemQueriesService
         WorkItemFilter filter,
         WorkItemSort? sort,
         Guid? scopeProjectId,
-        Guid callerId,
+        Caller caller,
         QueryPaging paging,
         InvalidConditionHandling handling,
         CancellationToken ct);

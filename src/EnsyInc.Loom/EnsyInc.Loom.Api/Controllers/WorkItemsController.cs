@@ -27,7 +27,7 @@ public sealed class WorkItemsController(
     IValidator<TransitionWorkItemStatusRequest> transitionStatusValidator)
     : ControllerBase
 {
-    /// <summary>Lists work items, optionally filtered. Ordered by status category, then status name.</summary>
+    /// <summary>Lists work items in the projects the signed-in user can see, optionally filtered. Ordered by status category, then status name.</summary>
     /// <param name="projectId">Only items in this project.</param>
     /// <param name="statusId">Only items with this status.</param>
     /// <param name="assignedToId">Only items assigned to this user.</param>
@@ -59,7 +59,13 @@ public sealed class WorkItemsController(
             }));
         }
 
-        var result = await workItemsService.ListWorkItems(projectId, statusId, assignedToId, typeId, sprintId, backlog, ct);
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.ListWorkItems(caller.Data, projectId, statusId, assignedToId, typeId, sprintId, backlog, ct);
 
         return result switch
         {
@@ -72,7 +78,7 @@ public sealed class WorkItemsController(
     /// <param name="id">The item's id.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The work item.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
@@ -80,11 +86,17 @@ public sealed class WorkItemsController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> GetWorkItem(Guid id, CancellationToken ct)
     {
-        var result = await workItemsService.GetWorkItem(id, ct);
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
+        {
+            return NotFound(ErrorResponses.UserNotFoundError);
+        }
+
+        var result = await workItemsService.GetWorkItem(caller.Data, id, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -98,30 +110,33 @@ public sealed class WorkItemsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="201">The item was created. The response body and <c>Location</c> header describe the new item.</response>
     /// <response code="400">The request failed validation, the type isn't opted into the project, the type has no initial status yet, the parent is invalid, or a field value is invalid.</response>
-    /// <response code="404">No project, type, parent, or referenced user exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the project but isn't a Contributor there.</response>
+    /// <response code="404">No project or parent (that the signed-in user can see), type, or referenced user exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPost]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> CreateWorkItem(CreateWorkItemRequest request, CancellationToken ct)
     {
         await createWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var item = request.ToCoreModel(currentUserId.Data);
-        var result = await workItemsService.CreateWorkItem(item, request.ToFieldValues(), currentUserId.Data, ct);
+        var item = request.ToCoreModel(caller.Data.UserId);
+        var result = await workItemsService.CreateWorkItem(caller.Data, item, request.ToFieldValues(), ct);
 
         return result switch
         {
-            { HasError: false } => CreatedAtAction(nameof(GetWorkItem), new { id = result.Data.Id }, await ToResponse(result.Data, ct)),
+            { HasError: false } => CreatedAtAction(nameof(GetWorkItem), new { id = result.Data.Id }, await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: ProjectNotFoundError } => NotFound(ErrorResponses.ProjectNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: TplWorkItemNotFoundError } => NotFound(ErrorResponses.TplWorkItemNotFoundError),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
             { HasError: true, Error: UserNotFoundError } => NotFound(ErrorResponses.ReferencedUserNotFoundError),
@@ -143,29 +158,32 @@ public sealed class WorkItemsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The updated work item.</response>
     /// <response code="400">The request failed validation (e.g. a missing title).</response>
-    /// <response code="404">No work item or referenced user exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item (that the signed-in user can see) or referenced user exists with the given id.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> UpdateWorkItem(Guid id, UpdateWorkItemRequest request, CancellationToken ct)
     {
         await updateWorkItemValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.UpdateWorkItem(id, request.Title, request.Description, request.Points, request.AssignedToId, currentUserId.Data, ct);
+        var result = await workItemsService.UpdateWorkItem(caller.Data, id, request.Title, request.Description, request.Points, request.AssignedToId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: UserNotFoundError } => NotFound(ErrorResponses.ReferencedUserNotFoundError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -177,29 +195,32 @@ public sealed class WorkItemsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The updated work item.</response>
     /// <response code="400">The request failed validation, or there is no transition from the item's current status to the requested one.</response>
-    /// <response code="404">No work item exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item exists with the given id, or the signed-in user can't see its project.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{id:guid}/status")]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> TransitionStatus(Guid id, TransitionWorkItemStatusRequest request, CancellationToken ct)
     {
         await transitionStatusValidator.ValidateAndThrowAsync(request, ct);
 
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.TransitionStatus(id, request.StatusId, currentUserId.Data, ct);
+        var result = await workItemsService.TransitionStatus(caller.Data, id, request.StatusId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: InvalidStatusTransitionError } => BadRequest(ErrorResponses.InvalidStatusTransitionError),
             _ => throw new UnhandledResultErrorException(),
         };
@@ -211,27 +232,30 @@ public sealed class WorkItemsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The updated work item.</response>
     /// <response code="400">The item would become its own parent, the parent is in a different project, or the move would create a cycle.</response>
-    /// <response code="404">No work item exists with the given id (the item itself or its new parent).</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item (that the signed-in user can see) exists with the given id (the item itself or its new parent).</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{id:guid}/parent")]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetParent(Guid id, SetWorkItemParentRequest request, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SetParent(id, request.ParentId, currentUserId.Data, ct);
+        var result = await workItemsService.SetParent(caller.Data, id, request.ParentId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: WorkItemCannotBeItsOwnParentError } => BadRequest(ErrorResponses.WorkItemCannotBeItsOwnParentError),
             { HasError: true, Error: ParentMustBeInSameProjectError } => BadRequest(ErrorResponses.ParentMustBeInSameProjectError),
             { HasError: true, Error: ParentCycleDetectedError } => BadRequest(ErrorResponses.ParentCycleDetectedError),
@@ -248,29 +272,32 @@ public sealed class WorkItemsController(
     /// <param name="ct">Cancellation token.</param>
     /// <response code="200">The updated work item.</response>
     /// <response code="400">The sprint belongs to a different project than the item.</response>
-    /// <response code="404">No work item or sprint exists with the given id.</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
+    /// <response code="404">No work item or sprint (that the signed-in user can see) exists with the given id.</response>
     /// <response code="409">The sprint is closed.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpPut("{id:guid}/sprint")]
     [ProducesResponseType(typeof(GetWorkItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> SetSprint(Guid id, SetWorkItemSprintRequest request, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SetSprint(id, request.SprintId, currentUserId.Data, ct);
+        var result = await workItemsService.SetSprint(caller.Data, id, request.SprintId, ct);
 
         return result switch
         {
-            { HasError: false } => Ok(await ToResponse(result.Data, ct)),
+            { HasError: false } => Ok(await ToResponse(caller.Data, result.Data, ct)),
             { HasError: true, Error: WorkItemNotFoundError } => NotFound(ErrorResponses.WorkItemNotFoundError),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: SprintNotFoundError } => NotFound(ErrorResponses.SprintNotFoundError),
             { HasError: true, Error: SprintNotInProjectError } => BadRequest(ErrorResponses.SprintNotInProjectError),
             { HasError: true, Error: SprintClosedError } => Conflict(ErrorResponses.SprintClosedError),
@@ -280,38 +307,42 @@ public sealed class WorkItemsController(
 
     /// <summary>
     /// Deletes a work item. Idempotent: deleting an item that doesn't exist (or was already
-    /// deleted) still succeeds. Direct children are orphaned (their parent is cleared) rather than
+    /// deleted) still succeeds, and so does deleting one in a project the signed-in user can't see,
+    /// which is left as it is. Direct children are orphaned (their parent is cleared) rather than
     /// deleted or blocking this call.
     /// </summary>
     /// <param name="id">The item's id.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <response code="204">The item is deleted (or was already gone).</response>
+    /// <response code="204">The item is deleted (or was already gone, or isn't visible to the signed-in user).</response>
+    /// <response code="403">The signed-in user can see the item's project but isn't a Contributor there.</response>
     /// <response code="404">The signed-in user has no matching profile.</response>
     /// <response code="500">An unexpected error occurred.</response>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> DeleteWorkItem(Guid id, CancellationToken ct)
     {
-        var currentUserId = await currentUserResolver.GetCurrentUserId(ct);
-        if (currentUserId.HasError)
+        var caller = await currentUserResolver.GetCaller(ct);
+        if (caller.HasError)
         {
             return NotFound(ErrorResponses.UserNotFoundError);
         }
 
-        var result = await workItemsService.SoftDeleteWorkItem(id, currentUserId.Data, ct);
+        var result = await workItemsService.SoftDeleteWorkItem(caller.Data, id, ct);
 
         return result switch
         {
             { HasError: false } => NoContent(),
+            { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             _ => throw new UnhandledResultErrorException(),
         };
     }
 
-    private async Task<GetWorkItemResponse> ToResponse(WorkItem item, CancellationToken ct)
+    private async Task<GetWorkItemResponse> ToResponse(Caller caller, WorkItem item, CancellationToken ct)
     {
-        var projectResult = await projectsService.GetProject(item.ProjectId, ct);
+        var projectResult = await projectsService.GetProject(caller, item.ProjectId, ct);
         if (projectResult.HasError)
         {
             throw new UnhandledResultErrorException();
@@ -322,13 +353,13 @@ public sealed class WorkItemsController(
 
     private async Task<IEnumerable<GetWorkItemResponse>> ToResponses(IEnumerable<WorkItem> items, CancellationToken ct)
     {
-        var projectsResult = await projectsService.ListProjects(ct);
-        if (projectsResult.HasError)
+        var itemList = items.ToList();
+        var keysResult = await projectsService.GetProjectKeys(itemList.Select(i => i.ProjectId), ct);
+        if (keysResult.HasError)
         {
             throw new UnhandledResultErrorException();
         }
 
-        var projectsById = projectsResult.Data.ToDictionary(p => p.Id);
-        return items.Select(i => i.ToPublicModel(projectsById[i.ProjectId].Key));
+        return itemList.Select(i => i.ToPublicModel(keysResult.Data[i.ProjectId]));
     }
 }

@@ -64,19 +64,31 @@ public sealed class WorkItemLinksServiceTests
             _workItemRepoMock.Object,
             _projectRepoMock.Object,
             _unitOfWorkMock.Object,
-            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object));
+            new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object),
+            new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     [Fact]
     public async Task SoftDeleteLink_DeleteRacesWithConcurrentDelete_ReturnsOk()
     {
         var link = new WorkItemRelEntity { Id = Guid.NewGuid(), TypeId = Guid.NewGuid(), SourceId = Guid.NewGuid(), TargetId = Guid.NewGuid() };
+        _workItemRepoMock.Setup(r => r.GetById(link.SourceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(new WorkItemEntity
+            {
+                Id = link.SourceId,
+                ProjectId = Guid.NewGuid(),
+                TypeId = Guid.NewGuid(),
+                StatusId = Guid.NewGuid(),
+                CreatedById = Guid.NewGuid(),
+                Number = 1,
+                Title = "Item",
+            }));
         _relRepoMock.Setup(r => r.GetById(link.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(link));
         _relRepoMock.Setup(r => r.SoftDelete(link.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new DeleteOperationFailedError()));
 
-        var result = await _sut.SoftDeleteLink(link.SourceId, link.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.SoftDeleteLink(TestCallers.SiteAdmin, link.SourceId, link.Id, CancellationToken.None);
 
         Assert.False(result.HasError);
     }
@@ -108,7 +120,7 @@ public sealed class WorkItemLinksServiceTests
                 return Result.FromError<WorkItemRevisionEntity>(new UnexpectedError());
             });
 
-        var result = await _sut.CreateLink(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.CreateLink(TestCallers.SiteAdmin, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);

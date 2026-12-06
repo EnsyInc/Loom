@@ -58,7 +58,8 @@ public sealed class SprintsServiceTests
             _statusRepoMock.Object,
             _unitOfWorkMock.Object,
             new WorkItemHistoryWriter(_revisionRepoMock.Object, _revisionChangeRepoMock.Object),
-            new SprintMembershipWriter(_sprintWorkItemRepoMock.Object));
+            new SprintMembershipWriter(_sprintWorkItemRepoMock.Object),
+            new ProjectAccess(new Mock<IProjectMemberRepo>().Object));
     }
 
     private static SprintEntity CreateEntity(SprintState state = SprintState.Planned)
@@ -81,7 +82,7 @@ public sealed class SprintsServiceTests
         _sprintRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<SprintEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.UpdateSprint(entity.Id, "Renamed", entity.StartDate, entity.EndDate, null, CancellationToken.None);
+        var result = await _sut.UpdateSprint(TestCallers.SiteAdmin, entity.Id, "Renamed", entity.StartDate, entity.EndDate, null, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<SprintNotFoundError>(result.Error);
@@ -100,7 +101,7 @@ public sealed class SprintsServiceTests
         _sprintRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<SprintEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UniqueConstraintViolationError(new InvalidOperationException())));
 
-        var result = await _sut.StartSprint(entity.Id, CancellationToken.None);
+        var result = await _sut.StartSprint(TestCallers.SiteAdmin, entity.Id, CancellationToken.None);
 
         Assert.True(result.HasError);
         var error = Assert.IsType<ActiveSprintExistsError>(result.Error);
@@ -145,7 +146,7 @@ public sealed class SprintsServiceTests
                 return Result.FromError(new UpdateOperationFailedError());
             });
 
-        var result = await _sut.CloseSprint(entity.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.CloseSprint(TestCallers.SiteAdmin, entity.Id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<UnexpectedError>(result.Error);
@@ -168,7 +169,7 @@ public sealed class SprintsServiceTests
         _sprintRepoMock.Setup(r => r.Update(entity.Id, It.IsAny<Action<EntityUpdates<SprintEntity>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.FromError(new UpdateOperationFailedError()));
 
-        var result = await _sut.CloseSprint(entity.Id, Guid.NewGuid(), CancellationToken.None);
+        var result = await _sut.CloseSprint(TestCallers.SiteAdmin, entity.Id, CancellationToken.None);
 
         Assert.True(result.HasError);
         Assert.IsType<SprintNotFoundError>(result.Error);

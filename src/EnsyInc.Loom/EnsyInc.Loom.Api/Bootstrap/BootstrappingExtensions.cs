@@ -11,6 +11,7 @@ using EnsyInc.Loom.Services.Abstractions;
 using EnsyNet.Core.Configurations;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.OpenApi;
 
 using NLog;
@@ -90,7 +91,11 @@ internal static class BootstrappingExtensions
                     };
                 });
 
-            return services.AddAuthorization();
+            return services
+                .AddSingleton<IAuthorizationMiddlewareResultHandler, ForbiddenErrorResultHandler>()
+                .AddAuthorization(opt => opt.AddPolicy(
+                    LoomPolicies.SiteAdmin,
+                    policy => policy.RequireAuthenticatedUser().RequireClaim(LoomRoles.ClaimType, LoomRoles.SiteAdmin)));
         }
 
         private IServiceCollection AddDefaultServices()
