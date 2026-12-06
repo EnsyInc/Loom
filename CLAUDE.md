@@ -89,7 +89,7 @@ CI (`.github/workflows/ci.yml`, adapted from Enclave's) runs on push/PR to `main
 
 All controllers are `[Authorize]` (Microsoft Entra ID JWT bearer); a `User` row is provisioned on first sign-in.
 
-Authorization (phase 8) runs in the **services**, not ASP.NET policies: the Api builds a `Caller` (user id + whether the token carries the `Loom.Admin` app role) and passes it to service methods, which check it through the one access helper.
+Authorization (phase 8) runs in the **services** (project-scoped checks need the item's project, which only the service layer knows; the one exception is the `SiteAdmin` policy below): the Api builds a `Caller` (user id + whether the token carries the `Loom.Admin` app role) and passes it to service methods, which check it through the one access helper.
 - **Site admins** (`Loom.Admin`) can do everything; only they can change types, statuses, workflows, fields, options and relationship types, or delete other users.
 - **Project roles** come from `ProjectMember`: `Viewer` reads, `Contributor` also changes work items, field values, links and sprints, `Admin` also manages the project, its type opt-ins and its members. A project's creator becomes its `Admin`.
 - A project the caller can't see returns its **404** NotFound error (never 403, so existence doesn't leak) — except deletes, which return **204** and do nothing, exactly like deleting something missing (`ProjectAccess.RequireForDelete`); visible but not allowed returns **403** (`ForbiddenError`). Lists, queries and history silently leave out projects the caller can't see.
