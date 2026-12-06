@@ -1,5 +1,6 @@
 using System.Data;
 
+using EnsyInc.Loom.Core.Errors;
 using EnsyInc.Loom.DataAccess.Abstractions;
 
 using EnsyNet.Core.Results;
@@ -27,9 +28,16 @@ internal sealed class UnitOfWork(LoomDbContext dbContext) : IUnitOfWork
         {
             var (result, abortedByServer) = await RunOnce(operation, IsolationLevel.Serializable, ct);
 
-            if (!abortedByServer || attempt == MaxAttempts)
+            if (!abortedByServer)
             {
                 return result;
+            }
+
+            if (attempt == MaxAttempts)
+            {
+                // Every attempt was a deadlock victim: report it as a conflict (409) rather than whatever
+                // error the repo made of the SqlException, which would surface as a 500.
+                return Result.FromError(new ConcurrencyConflictError());
             }
         }
     }

@@ -6,6 +6,7 @@ public static class ErrorCodes
 
     public const string UnexpectedError = "[UnexpectedError]";
     public const string ForbiddenError = "[ForbiddenError]";
+    public const string ConcurrencyConflictError = "[ConcurrencyConflictError]";
 
     #endregion
 

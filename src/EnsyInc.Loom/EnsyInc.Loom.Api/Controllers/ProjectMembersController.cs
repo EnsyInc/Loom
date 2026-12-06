@@ -94,6 +94,7 @@ public sealed class ProjectMembersController(
             { HasError: true, Error: UserNotFoundError } => NotFound(ErrorResponses.ReferencedUserNotFoundError),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: LastProjectAdminError } => Conflict(ErrorResponses.LastProjectAdminError),
+            { HasError: true, Error: ConcurrencyConflictError } => Conflict(ErrorResponses.ConcurrencyConflictError),
             _ => throw new UnhandledResultErrorException(),
         };
     }
@@ -132,6 +133,7 @@ public sealed class ProjectMembersController(
             { HasError: false } => NoContent(),
             { HasError: true, Error: ForbiddenError } => StatusCode(StatusCodes.Status403Forbidden, ErrorResponses.ForbiddenError),
             { HasError: true, Error: LastProjectAdminError } => Conflict(ErrorResponses.LastProjectAdminError),
+            { HasError: true, Error: ConcurrencyConflictError } => Conflict(ErrorResponses.ConcurrencyConflictError),
             _ => throw new UnhandledResultErrorException(),
         };
     }

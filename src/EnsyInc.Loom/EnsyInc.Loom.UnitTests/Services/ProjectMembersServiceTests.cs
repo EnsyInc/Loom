@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 
+using EnsyInc.Loom.Core.Errors;
 using EnsyInc.Loom.Core.Models;
 using EnsyInc.Loom.DataAccess.Abstractions;
 using EnsyInc.Loom.DataAccess.Models;
@@ -20,11 +21,32 @@ public sealed class ProjectMembersServiceTests
     private readonly Mock<IProjectRepo> _projectRepoMock = new();
     private readonly Mock<IProjectMemberRepo> _memberRepoMock = new();
     private readonly Mock<IUserRepo> _userRepoMock = new();
+    private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly ProjectMembersService _sut;
 
     public ProjectMembersServiceTests()
     {
-        _sut = new ProjectMembersService(_projectRepoMock.Object, _memberRepoMock.Object, _userRepoMock.Object, new Mock<IUnitOfWork>().Object, new ProjectAccess(_memberRepoMock.Object));
+        _sut = new ProjectMembersService(_projectRepoMock.Object, _memberRepoMock.Object, _userRepoMock.Object, _unitOfWorkMock.Object, new ProjectAccess(_memberRepoMock.Object));
+    }
+
+    // The unit of work gives up after its last attempt is aborted by a deadlock; a deadlock can't be provoked
+    // reliably through the API, so the mock stands in for it and the service must hand the conflict on, not a 500.
+    [Fact]
+    public async Task RemoveMember_UnitOfWorkGivesUpOnDeadlocks_ReturnsConcurrencyConflict()
+    {
+        var projectId = Guid.NewGuid();
+        var admin = new ProjectMemberEntity { Id = Guid.NewGuid(), ProjectId = projectId, UserId = Guid.NewGuid(), Role = ProjectRole.Admin };
+        _projectRepoMock.Setup(r => r.GetById(projectId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(new ProjectEntity { Id = projectId, Name = "Roadmap", Key = "RM", NextItemNumber = 1 }));
+        _memberRepoMock.Setup(r => r.GetByExpression(It.IsAny<Expression<Func<ProjectMemberEntity, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(admin));
+        _unitOfWorkMock.Setup(u => u.RunInSerializableTransaction(It.IsAny<Func<Task<Result>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.FromError(new ConcurrencyConflictError()));
+
+        var result = await _sut.RemoveMember(TestCallers.SiteAdmin, projectId, admin.UserId, CancellationToken.None);
+
+        Assert.True(result.HasError);
+        Assert.IsType<ConcurrencyConflictError>(result.Error);
     }
 
     [Fact]

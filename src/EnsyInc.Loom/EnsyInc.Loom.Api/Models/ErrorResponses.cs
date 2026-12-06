@@ -4,6 +4,8 @@ internal static class ErrorResponses
 {
     public static readonly ErrorResponse ForbiddenError = new("Forbidden", "You are not allowed to perform this action.", []);
 
+    public static readonly ErrorResponse ConcurrencyConflictError = new("ConcurrencyConflict", "The change conflicted with a concurrent change. Try again.", []);
+
     public static readonly ErrorResponse ProjectNotFoundError = new("ProjectNotFound", "The requested project was not found.", []);
 
     public static readonly ErrorResponse LastProjectAdminError = new("LastProjectAdmin", "The project's last Admin cannot be removed or demoted.", []);
